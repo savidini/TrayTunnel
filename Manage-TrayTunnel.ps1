@@ -948,12 +948,12 @@ function Read-ManagerAction {
     Write-Host '[Q] Cancel'
     Write-Host ''
 
-    $selection = (Read-Host 'Choose an action').Trim()
+    $selection = ([string](Read-Host 'Choose an action')).Trim()
     switch -Regex ($selection) {
         '^(1|i|install|update)$' { return 'Install' }
         '^(2|u|uninstall|remove)$' {
             Write-Warning 'Uninstall deletes TrayTunnel settings, including the encrypted saved password, and its logs. It also removes recognized installations under previous names.'
-            $confirmation = (Read-Host "Type 'uninstall' to continue").Trim()
+            $confirmation = ([string](Read-Host "Type 'uninstall' to continue")).Trim()
             if ($confirmation -ceq 'uninstall') { return 'Uninstall' }
             return 'Cancel'
         }

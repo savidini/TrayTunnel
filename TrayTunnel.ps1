@@ -48,6 +48,8 @@ $script:SettingsMenuItem = $null
 $script:CompanyNetworkDetected = $false
 $script:NextCompanyNetworkCheck = [DateTime]::MinValue
 $script:NextCompanyDisconnectAttempt = [DateTime]::MinValue
+$script:DisconnectDeadline = [DateTime]::MinValue
+$script:DisconnectReason = ''
 $script:MutexLease = $null
 $script:ExitRequest = $null
 $script:ExitMenuItem = $null
@@ -1375,7 +1377,7 @@ function Stop-RunningInstalledTrays {
     $exitRequested = $false
     foreach ($installation in $recognizedInstallations) {
         if (Send-TrayExitRequest -ApplicationId $installation.AppId) {
-            Write-Host "Closing $($installation.ProductName) for the upgrade. Cisco's VPN service stays running."
+            Write-Host "Closing the running $($installation.ProductName) tray. Cisco's VPN service stays running."
             $exitRequested = $true
         }
     }
@@ -1398,8 +1400,10 @@ function Stop-RunningInstalledTrays {
                 (Test-TrayChildCliProcess -Snapshot $_ -Parent $snapshot -CliPaths $cliPaths) -and
                 (Test-ProcessOwnedByCurrentUser -Snapshot $_)
             })
-            Write-Host "Closing $($installation.ProductName) to install TrayTunnel. Cisco's VPN service stays running."
-            Stop-VerifiedProcessSnapshot -Snapshot $snapshot
+            Write-Host "Closing the running $($installation.ProductName) tray. Cisco's VPN service stays running."
+            # A tray that received the exit request gets time to stop its own
+            # listener before it is force-stopped.
+            Stop-VerifiedProcessSnapshot -Snapshot $snapshot -ExitRequested:$exitRequested
             # Older trays cannot clean up their hidden listener after termination.
             foreach ($child in $children) { Stop-VerifiedProcessSnapshot -Snapshot $child }
         }
@@ -2459,6 +2463,12 @@ function Install-App {
 function Uninstall-App {
     $uninstallLease = Enter-AppMutexSet
     if (-not $uninstallLease.Acquired) {
+        # Close a recognized running tray the same way an upgrade does. This
+        # never disconnects the VPN or touches Cisco's agent service.
+        Stop-RunningInstalledTrays -LegacyStates @(Get-LegacyMigrationStates)
+        $uninstallLease = Enter-AppMutexSet
+    }
+    if (-not $uninstallLease.Acquired) {
         throw 'A current or previous tray version is running. Choose Exit from its menu, then run uninstall again.'
     }
 
@@ -2682,10 +2692,15 @@ function New-StatusIcon {
         $graphics.FillEllipse($fill, 3, 3, 26, 26)
         $graphics.DrawEllipse($border, 3, 3, 26, 26)
         $handle = $bitmap.GetHicon()
+        $handleIcon = $null
         try {
-            return ([Drawing.Icon]::FromHandle($handle)).Clone()
+            $handleIcon = [Drawing.Icon]::FromHandle($handle)
+            return $handleIcon.Clone()
         }
         finally {
+            if ($null -ne $handleIcon) {
+                $handleIcon.Dispose()
+            }
             [TrayTunnel.NativeMethods]::DestroyIcon($handle) | Out-Null
         }
     }
@@ -3059,7 +3074,14 @@ function Receive-CliNotificationListenerLine {
             $operation.Completed = $true
         }
         elseif ($null -eq $operation -and $Listener.Registered) {
-            Set-ApplicationStateFromCiscoState -State $state
+            if ($script:DisconnectDeadline -gt [DateTime]::MinValue) {
+                # A pending disconnect is finished by its verification logic;
+                # otherwise an unsolicited Disconnected briefly shows as a failure.
+                Complete-StatusQuery -State $state -Succeeded $true -TimedOut $false
+            }
+            else {
+                Set-ApplicationStateFromCiscoState -State $state
+            }
         }
         return
     }
@@ -3931,7 +3953,9 @@ function Invoke-TrayAction {
         Write-AppLog -Message 'User requested VPN connect.'
         Set-ApplicationState -State 'Connecting'
         $script:NextNetworkCheck = [DateTime]::UtcNow
-        if (-not (Start-CliOperation -Operation 'Connect' -InputText $inputText -TimeoutSeconds 180)) {
+        if (-not (Start-CliOperation -Operation 'Connect' -InputText $inputText -TimeoutSeconds 180) -and
+            $script:ApplicationState -eq 'Connecting') {
+            # Keep a more specific failure, such as a missing Cisco CLI.
             Set-ApplicationState -State 'DisconnectedError' -Detail 'Connection could not start'
         }
     }
@@ -4124,7 +4148,18 @@ function Show-SettingsDialog {
             $vpnAddress = $addressBox.Text.Trim()
             $username = $usernameBox.Text.Trim()
             $vpnCliPath = $cliBox.Text.Trim()
-            $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $suffixBox.Text
+            if ($autoDisconnect.Checked) {
+                $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $suffixBox.Text
+            }
+            else {
+                # The suffix box is disabled, so an invalid draft must not block saving.
+                try {
+                    $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $suffixBox.Text
+                }
+                catch {
+                    $companyDnsSuffix = [string]$script:Settings.CompanyDnsSuffix
+                }
+            }
             if ($autoDisconnect.Checked -and [string]::IsNullOrEmpty($companyDnsSuffix)) {
                 throw 'Enter a company DNS suffix to enable automatic disconnect.'
             }
@@ -4230,6 +4265,16 @@ function Stop-TrayApplication {
             $script:FirstRunTimer.Stop()
             $script:FirstRunTimer.Dispose()
             $script:FirstRunTimer = $null
+        }
+
+        if ($null -ne $script:SettingsForm -and -not $script:SettingsForm.IsDisposed) {
+            # An exit request during an upgrade must not leave an old dialog open
+            # after the instance locks are released.
+            try {
+                $script:SettingsForm.Close()
+            }
+            catch {
+            }
         }
 
         if ($null -ne $script:ActiveOperation) {
@@ -4362,12 +4407,13 @@ function Start-TrayApplication {
     $script:PollTimer = New-Object Windows.Forms.Timer
     $script:PollTimer.Interval = 250
     $script:PollTimer.Add_Tick({
+        # Assigned before the try block so the error handler can always use it.
+        $now = [DateTime]::UtcNow
         try {
             if ($null -ne $script:ExitRequest -and $script:ExitRequest.WaitOne(0)) {
                 Stop-TrayApplication
                 return
             }
-            $now = [DateTime]::UtcNow
             Update-CompanyNetworkStatus -Now $now
             Update-CliNotificationListener -Now $now
             Invoke-CompanyNetworkPolicy -Now $now

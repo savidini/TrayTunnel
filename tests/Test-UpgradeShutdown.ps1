@@ -75,7 +75,12 @@ try {
         return $Path -eq $shutdownTrayPath
     }
     function Test-ProcessOwnedByCurrentUser { param($Snapshot) return $Snapshot.ProcessId -in @(123456, 123457) }
-    function Stop-VerifiedProcessSnapshot { param($Snapshot, [switch]$ExitRequested) $shutdownStopped.Add($Snapshot.ProcessId) }
+    $shutdownExitRequested = New-Object 'Collections.Generic.List[int]'
+    function Stop-VerifiedProcessSnapshot {
+        param($Snapshot, [switch]$ExitRequested)
+        $shutdownStopped.Add($Snapshot.ProcessId)
+        if ($ExitRequested) { $shutdownExitRequested.Add($Snapshot.ProcessId) }
+    }
     function Send-TrayExitRequest { param($ApplicationId) $shutdownRequested.Add($ApplicationId); return $false }
     $shutdownLegacyInstallations = @([pscustomobject]@{
         AppId = 'VpnCliTray'; ProductName = 'VPN CLI Tray'; InstalledFileName = 'VpnCliTray.ps1'; InstalledScriptPath = $shutdownTrayPath
@@ -83,6 +88,7 @@ try {
     Stop-RunningInstalledTrays -LegacyStates $shutdownLegacyInstallations
     Assert-Equal '123456,123457' ($shutdownStopped -join ',') 'automatic shutdown must stop only the verified user-owned tray and its user-owned listener'
     Assert-Equal 'VpnCliTray' $shutdownRequested[0] 'automatic shutdown must first request a cooperative tray exit'
+    Assert-Equal 0 $shutdownExitRequested.Count 'a tray without a cooperative exit channel must not wait for one'
 
     # A running current version must close even when Windows cannot expose
     # its process metadata. The old process-first implementation fails here.
@@ -109,6 +115,7 @@ try {
     function Get-CimInstance { return @($shutdownCurrentHost, $shutdownChild) }
     Stop-RunningInstalledTrays -LegacyStates $shutdownLegacyInstallations
     Assert-Equal '123456,123457' ($shutdownStopped -join ',') 'an unresponsive current tray must use the verified process fallback'
+    Assert-Equal '123456' ($shutdownExitRequested -join ',') 'a tray that received the exit request must get time to finish before it is force-stopped'
 
     $shutdownStopped.Clear()
     $shutdownRequested.Clear()

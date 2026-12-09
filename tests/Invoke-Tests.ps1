@@ -358,6 +358,24 @@ try {
     Assert-True $notificationLog.Contains('Cisco CLI error received by the hidden notification listener.') 'a trailing Cisco error must be consumed by the registered listener'
     Assert-True (-not $notificationLog.Contains($sensitiveCiscoMessage)) 'raw gateway error text must never enter the application log'
 
+    # An unsolicited Disconnected during a requested disconnect must finish the
+    # verification as a normal disconnect instead of flashing a failure.
+    $script:ApplicationState = 'Disconnecting'
+    $script:StateDetail = ''
+    $script:DisconnectReason = 'UserDisconnect'
+    $script:DisconnectDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    Receive-CliNotificationListenerLine -Listener $sequenceListener -Line 'VPN>   >> state: Disconnected'
+    Assert-Equal 'InitialDisconnected' $script:ApplicationState 'a listener Disconnected event must complete a pending user disconnect'
+    Assert-Equal ([DateTime]::MinValue) $script:DisconnectDeadline 'a completed listener-verified disconnect must clear its deadline'
+    $script:ApplicationState = 'Disconnecting'
+    $script:DisconnectReason = 'UserDisconnect'
+    $script:DisconnectDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    Receive-CliNotificationListenerLine -Listener $sequenceListener -Line 'VPN>   >> state: Connected'
+    Assert-Equal 'Disconnecting' $script:ApplicationState 'a transient Connected event must keep waiting for disconnect verification'
+    Assert-True ($script:DisconnectDeadline -gt [DateTime]::MinValue) 'a pending disconnect must stay pending until verified or expired'
+    $script:DisconnectDeadline = [DateTime]::MinValue
+    $script:DisconnectReason = ''
+
     $disposedReader = New-Object IO.StringReader('VPN>   >> state: Connected')
     $completedReadTask = $disposedReader.ReadLineAsync()
     $disposedReader.Dispose()
