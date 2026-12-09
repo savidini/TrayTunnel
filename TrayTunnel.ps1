@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:ProductName = 'TrayTunnel'
 $script:AppId = 'TrayTunnel'
-$script:Version = '0.3.2'
+$script:Version = '0.3.3'
 $script:SettingsSchemaVersion = 1
 $script:RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $script:LocalAppData = [Environment]::GetFolderPath('LocalApplicationData')
