@@ -4,1498 +4,894 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Install TrayTunnel, a tiny Windows notification-area controller for Cisco Secure Client and legacy AnyConnect.">
+  <meta name="description" content="TrayTunnel connects your existing Cisco Secure Client or AnyConnect VPN with one click on a Windows tray icon. No password typing, no admin rights.">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
-  <meta id="theme-color-light" name="theme-color" content="#f4f6f1" media="(prefers-color-scheme: light)">
-  <meta id="theme-color-dark" name="theme-color" content="#0d100e" media="(prefers-color-scheme: dark)">
-  <meta property="og:title" content="TrayTunnel - One-click Cisco VPN for Windows">
-  <meta property="og:description" content="Connect and disconnect an existing Cisco VPN from one small Windows tray icon.">
+  <meta name="theme-color" content="#f6f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c0e0d" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="TrayTunnel: Cisco VPN in one click">
+  <meta property="og:description" content="One tray icon to connect and disconnect your existing Cisco VPN on Windows.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://savidini.de/TrayTunnel/">
   <meta property="og:site_name" content="TrayTunnel">
-  <title>TrayTunnel - One-click Cisco VPN for Windows</title>
+  <title>TrayTunnel: Cisco VPN in one click</title>
   <link rel="canonical" href="https://savidini.de/TrayTunnel/">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23151a17'/%3E%3Ccircle cx='32' cy='32' r='13' fill='%23b1cb21' stroke='%23eef6bd' stroke-width='3'/%3E%3C/svg%3E">
-  <script>
-    (() => {
-      try {
-        const theme = localStorage.getItem('traytunnel-theme');
-        if (theme !== 'light' && theme !== 'dark') return;
-
-        document.documentElement.dataset.theme = theme;
-        document.getElementById('theme-color-light').media = theme === 'light' ? 'all' : 'not all';
-        document.getElementById('theme-color-dark').media = theme === 'dark' ? 'all' : 'not all';
-      } catch {
-        // The operating-system preference remains the no-storage fallback.
-      }
-    })();
-  </script>
   <style>
     :root {
       color-scheme: light dark;
-      --page: #f4f6f1;
-      --page-glow: rgba(177, 203, 33, 0.14);
-      --surface: #ffffff;
-      --surface-soft: #eaeee7;
-      --surface-raised: #f9faf7;
-      --ink: #111512;
-      --ink-soft: #526058;
-      --line: #d5dbd3;
-      --line-strong: #b8c1ba;
-      --accent: #4d6200;
-      --accent-fill: #b1cb21;
-      --accent-line: #667c00;
-      --accent-soft: #e8f3b5;
-      --accent-ink: #141a00;
-      --warning: #664700;
-      --warning-line: #c88a00;
-      --warning-surface: #fff4d6;
-      --code: #111613;
-      --code-ink: #f1f5ef;
-      --focus: #536900;
-      --shadow: 0 22px 70px rgba(26, 35, 29, 0.11);
-      --shadow-soft: 0 10px 34px rgba(26, 35, 29, 0.08);
-      --screen-a: #d9e4dd;
-      --screen-b: #b8ccc1;
-      --screen-glow: rgba(177, 203, 33, 0.48);
-      --menu: rgba(255, 255, 255, 0.91);
-      --menu-muted: #68726c;
-      --taskbar: rgba(243, 247, 243, 0.78);
+      --bg: #f6f7f4;
+      --panel: #ffffff;
+      --ink: #121513;
+      --muted: #5b655f;
+      --line: #dde1dc;
+      --code-bg: #121513;
+      --code-ink: #eef2ec;
+      --grey: #7a7a7a;
+      --amber: #f5a623;
+      --green: #b1cb21;
+      --red: #e04b4f;
+      --accent: #4f6400;
+      --shadow: 0 30px 80px -30px rgba(20, 30, 20, .3);
+      --radius: 20px;
+      --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
     }
 
     @media (prefers-color-scheme: dark) {
-      :root:not([data-theme]) {
-        color-scheme: dark;
-        --page: #0d100e;
-        --page-glow: rgba(177, 203, 33, 0.1);
-        --surface: #151a17;
-        --surface-soft: #1c231e;
-        --surface-raised: #181e1a;
-        --ink: #f3f6f2;
-        --ink-soft: #abb5ae;
-        --line: #303a33;
-        --line-strong: #465248;
-        --accent: #c8df4d;
-        --accent-fill: #b1cb21;
-        --accent-line: #b1cb21;
-        --accent-soft: #26310e;
-        --accent-ink: #141a00;
-        --warning: #ffdc8f;
-        --warning-line: #a17b1a;
-        --warning-surface: #2b2413;
-        --code: #090c0a;
-        --code-ink: #f1f5ef;
-        --focus: #d7ed64;
-        --shadow: 0 26px 80px rgba(0, 0, 0, 0.34);
-        --shadow-soft: 0 12px 38px rgba(0, 0, 0, 0.24);
-        --screen-a: #17241f;
-        --screen-b: #0e1713;
-        --screen-glow: rgba(177, 203, 33, 0.2);
-        --menu: rgba(28, 34, 30, 0.93);
-        --menu-muted: #a6afa9;
-        --taskbar: rgba(18, 24, 20, 0.82);
+      :root {
+        --bg: #0c0e0d;
+        --panel: #151816;
+        --ink: #f1f4f0;
+        --muted: #a3ada6;
+        --line: #2a302c;
+        --code-bg: #050706;
+        --accent: #c9e04a;
+        --shadow: 0 30px 80px -30px rgba(0, 0, 0, .8);
       }
     }
 
-    :root[data-theme="dark"] {
-      color-scheme: dark;
-      --page: #0d100e;
-      --page-glow: rgba(177, 203, 33, 0.1);
-      --surface: #151a17;
-      --surface-soft: #1c231e;
-      --surface-raised: #181e1a;
-      --ink: #f3f6f2;
-      --ink-soft: #abb5ae;
-      --line: #303a33;
-      --line-strong: #465248;
-      --accent: #c8df4d;
-      --accent-fill: #b1cb21;
-      --accent-line: #b1cb21;
-      --accent-soft: #26310e;
-      --accent-ink: #141a00;
-      --warning: #ffdc8f;
-      --warning-line: #a17b1a;
-      --warning-surface: #2b2413;
-      --code: #090c0a;
-      --code-ink: #f1f5ef;
-      --focus: #d7ed64;
-      --shadow: 0 26px 80px rgba(0, 0, 0, 0.34);
-      --shadow-soft: 0 12px 38px rgba(0, 0, 0, 0.24);
-      --screen-a: #17241f;
-      --screen-b: #0e1713;
-      --screen-glow: rgba(177, 203, 33, 0.2);
-      --menu: rgba(28, 34, 30, 0.93);
-      --menu-muted: #a6afa9;
-      --taskbar: rgba(18, 24, 20, 0.82);
-    }
+    * { box-sizing: border-box; }
 
-    :root[data-theme="light"] {
-      color-scheme: light;
-    }
-
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
-
-    html {
-      scroll-behavior: smooth;
-      scrollbar-gutter: stable;
-    }
+    html { scroll-behavior: smooth; }
 
     body {
-      min-width: 18rem;
-      min-height: 100vh;
       margin: 0;
-      background:
-        radial-gradient(circle at 78% 2%, var(--page-glow), transparent 25rem),
-        var(--page);
+      background: var(--bg);
       color: var(--ink);
-      font-family: "Segoe UI Variable Text", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      line-height: 1.6;
-      text-rendering: optimizeLegibility;
+      font: 17px/1.6 var(--font);
+      -webkit-font-smoothing: antialiased;
     }
 
-    a {
-      color: inherit;
-      text-decoration-color: var(--line-strong);
-      text-decoration-thickness: 0.08em;
-      text-underline-offset: 0.22em;
+    a { color: inherit; }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+    .wrap {
+      width: min(1080px, calc(100% - 40px));
+      margin: 0 auto;
     }
 
-    a:hover {
-      color: var(--accent);
-      text-decoration-color: currentColor;
-    }
-
-    button,
-    a {
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    button:focus-visible,
-    a:focus-visible,
-    pre:focus-visible,
-    summary:focus-visible {
-      outline: 3px solid var(--focus);
-      outline-offset: 3px;
-    }
-
-    button[hidden] {
-      display: none;
-    }
-
-    svg {
-      display: block;
-    }
-
-    .skip-link {
-      position: fixed;
-      z-index: 100;
-      inset-block-start: 0.75rem;
-      inset-inline-start: 0.75rem;
-      transform: translateY(-160%);
-      border-radius: 0.6rem;
-      background: var(--ink);
-      padding: 0.7rem 1rem;
-      color: var(--page);
-      font-weight: 700;
-      text-decoration: none;
-    }
-
-    .skip-link:focus {
-      transform: translateY(0);
-    }
-
-    .shell {
-      width: min(72rem, calc(100% - 2.5rem));
-      margin-inline: auto;
-    }
-
-    .site-header {
+    /* Header */
+    header {
       display: flex;
-      min-height: 5rem;
       align-items: center;
       justify-content: space-between;
-      gap: 1.5rem;
+      padding: 22px 0;
     }
 
     .brand {
       display: inline-flex;
-      min-height: 2.75rem;
       align-items: center;
-      gap: 0.7rem;
-      border-radius: 0.65rem;
-      font-size: 0.98rem;
-      font-weight: 760;
-      letter-spacing: -0.015em;
+      gap: 10px;
+      font-weight: 700;
       text-decoration: none;
+      letter-spacing: -.01em;
     }
 
-    .brand-name {
-      white-space: nowrap;
-    }
-
-    .brand:hover {
-      color: var(--ink);
-    }
-
-    .brand-mark {
-      display: grid;
-      width: 2rem;
-      height: 2rem;
-      place-items: center;
-      border: 1px solid var(--line);
-      border-radius: 0.65rem;
-      background: var(--surface);
-      box-shadow: var(--shadow-soft);
-    }
-
-    .brand-dot,
-    .tray-dot {
-      display: block;
+    .brand i {
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
-      background: #b1cb21;
-      box-shadow: inset 0 0 0 1px rgba(20, 26, 0, 0.32);
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(177, 203, 33, .25);
     }
 
-    .brand-dot {
-      width: 0.78rem;
-      height: 0.78rem;
-    }
+    nav { display: flex; gap: 26px; font-size: 15px; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a:hover { color: var(--ink); }
 
-    .site-nav,
-    .nav-links,
-    .header-actions {
-      display: flex;
-      align-items: center;
-    }
-
-    .site-nav {
-      gap: 1.75rem;
-    }
-
-    .nav-links {
-      gap: 1.4rem;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .nav-links a {
-      display: inline-flex;
-      min-height: 2.75rem;
-      align-items: center;
-      border-radius: 0.4rem;
-      color: var(--ink-soft);
-      font-size: 0.9rem;
-      font-weight: 650;
-      text-decoration: none;
-    }
-
-    .nav-links a:hover {
-      color: var(--ink);
-    }
-
-    .header-actions {
-      gap: 0.5rem;
-    }
-
-    .icon-button,
-    .copy-button {
-      display: inline-flex;
-      min-width: 2.75rem;
-      min-height: 2.75rem;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid var(--line);
-      border-radius: 0.72rem;
-      background: var(--surface);
-      color: var(--ink);
-      cursor: pointer;
-      font: inherit;
-    }
-
-    .icon-button {
-      width: 2.75rem;
-      padding: 0;
-    }
-
-    .icon-button:hover,
-    .copy-button:hover {
-      border-color: var(--line-strong);
-      background: var(--surface-soft);
-    }
-
-    .icon-button svg {
-      width: 1.15rem;
-      height: 1.15rem;
-    }
-
-    .theme-icon-moon {
-      display: none;
-    }
-
-    :root[data-theme="dark"] .theme-icon-sun {
-      display: none;
-    }
-
-    :root[data-theme="dark"] .theme-icon-moon {
-      display: block;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme]) .theme-icon-sun {
-        display: none;
-      }
-
-      :root:not([data-theme]) .theme-icon-moon {
-        display: block;
-      }
-    }
-
-    .github-link {
-      display: inline-flex;
-      min-height: 2.75rem;
-      align-items: center;
-      gap: 0.45rem;
-      border-radius: 0.55rem;
-      padding-inline: 0.5rem;
-      color: var(--ink);
-      font-size: 0.9rem;
-      font-weight: 680;
-      text-decoration: none;
-    }
-
-    .github-link svg {
-      width: 1rem;
-      height: 1rem;
-    }
-
-    main {
-      overflow: clip;
-    }
-
-    section {
-      scroll-margin-block-start: 2rem;
-    }
-
+    /* Hero */
     .hero {
       display: grid;
-      grid-template-columns: minmax(0, 1.03fr) minmax(23rem, 0.97fr);
-      gap: clamp(1.5rem, 3vw, 2.5rem);
+      grid-template-columns: 1.05fr 1fr;
+      gap: 56px;
       align-items: center;
-      padding-block: clamp(1.5rem, 3vw, 2.5rem);
+      padding: 48px 0 88px;
+    }
+
+    h1, h2, h3 {
+      font-family: var(--display);
+      letter-spacing: -.035em;
+      line-height: 1.04;
+      margin: 0;
+    }
+
+    h1 { font-size: clamp(46px, 6.4vw, 78px); font-weight: 800; }
+    h2 { font-size: clamp(32px, 4.2vw, 48px); font-weight: 800; }
+    h3 { font-size: 19px; letter-spacing: -.01em; font-weight: 700; line-height: 1.3; }
+
+    .dot-word {
+      display: inline-block;
+      width: .5em;
+      height: .5em;
+      border-radius: 50%;
+      background: var(--green);
+      margin-left: .08em;
+    }
+
+    .lead {
+      font-size: 20px;
+      color: var(--muted);
+      margin: 22px 0 32px;
+      max-width: 30em;
     }
 
     .eyebrow {
-      display: flex;
-      align-items: center;
-      gap: 0.6rem;
-      margin: 0 0 1rem;
-      color: var(--accent);
-      font-size: 0.76rem;
-      font-weight: 800;
-      letter-spacing: 0.13em;
-      line-height: 1.4;
-      text-transform: uppercase;
-    }
-
-    .eyebrow::before {
-      width: 1.9rem;
-      height: 2px;
-      background: var(--accent-fill);
-      content: "";
-    }
-
-    h1,
-    h2,
-    h3,
-    p {
-      margin-block-start: 0;
-    }
-
-    h1,
-    h2,
-    h3 {
-      line-height: 1.08;
-      text-wrap: balance;
-    }
-
-    h1 {
-      max-width: 10ch;
-      margin-block-end: 1.35rem;
-      font-size: clamp(2.75rem, 5vw, 4.5rem);
-      font-weight: 760;
-      letter-spacing: -0.067em;
-    }
-
-    h2 {
-      margin-block-end: 1rem;
-      font-size: clamp(2rem, 4vw, 3.35rem);
-      font-weight: 730;
-      letter-spacing: -0.045em;
-    }
-
-    h3 {
-      margin-block-end: 0.7rem;
-      font-size: 1.05rem;
-      font-weight: 720;
-      letter-spacing: -0.018em;
-    }
-
-    .lede {
-      max-width: 34rem;
-      margin-block-end: 1.65rem;
-      color: var(--ink-soft);
-      font-size: clamp(1.05rem, 1.6vw, 1.22rem);
-      line-height: 1.65;
-      text-wrap: pretty;
-    }
-
-    .trust-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.55rem;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .trust-list li {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.38rem;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--surface) 70%, transparent);
-      padding: 0.38rem 0.68rem;
-      color: var(--ink-soft);
-      font-size: 0.78rem;
-      font-weight: 680;
-    }
-
-    .trust-list svg {
-      width: 0.82rem;
-      height: 0.82rem;
-      color: var(--accent);
-    }
-
-    .install-card {
-      position: relative;
-      border: 1px solid var(--line);
-      border-radius: 1.45rem;
-      background: var(--surface);
-      box-shadow: var(--shadow);
-      padding: clamp(1.35rem, 3vw, 2rem);
-    }
-
-    .install-card::before {
-      position: absolute;
-      inset-block-start: -1px;
-      inset-inline: 2rem;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--accent-fill), transparent);
-      content: "";
-    }
-
-    .install-kicker {
-      margin-block-end: 0.55rem;
-      color: var(--accent);
-      font-size: 0.75rem;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-
-    .install-card h2 {
-      margin-block-end: 0.65rem;
-      font-size: clamp(1.5rem, 3vw, 2rem);
-      letter-spacing: -0.035em;
-    }
-
-    .install-instruction {
-      margin-block-end: 1.25rem;
-      color: var(--ink-soft);
-      font-size: 0.94rem;
-    }
-
-    .command-box {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.55rem;
-      align-items: stretch;
-    }
-
-    pre {
-      min-width: 0;
-      margin: 0;
-      overflow-x: auto;
-      border: 1px solid #2f3832;
-      border-radius: 0.8rem;
-      background: var(--code);
-      padding: 0.9rem 1rem;
-      color: var(--code-ink);
-      font: 0.78rem/1.6 "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-      scrollbar-color: #758178 transparent;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-
-    .copy-button {
-      gap: 0.45rem;
-      min-width: 5.8rem;
-      border-color: var(--accent-line);
-      background: var(--accent-fill);
-      padding-inline: 0.9rem;
-      color: var(--accent-ink);
-      font-size: 0.86rem;
-      font-weight: 760;
-    }
-
-    .copy-button:hover {
-      border-color: var(--accent-line);
-      background: color-mix(in srgb, var(--accent-fill) 86%, white);
-    }
-
-    .copy-button svg {
-      width: 0.95rem;
-      height: 0.95rem;
-    }
-
-    .install-status {
-      min-height: 1.45rem;
-      margin: 0.65rem 0 0;
-      color: var(--ink-soft);
-      font-size: 0.8rem;
-    }
-
-    .install-meta {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.65rem;
-      margin: 1rem 0 0;
-      border-block-start: 1px solid var(--line);
-      padding-block-start: 1rem;
-      color: var(--ink-soft);
-      font-size: 0.82rem;
-      line-height: 1.55;
-    }
-
-    .install-meta svg {
-      flex: 0 0 auto;
-      width: 1rem;
-      height: 1rem;
-      margin-block-start: 0.18rem;
-      color: var(--accent);
-    }
-
-    .install-review {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem 0.75rem;
-      margin: 0.65rem 0 0;
-      color: var(--ink-soft);
-      font-size: 0.74rem;
-    }
-
-    .install-review span,
-    .install-review a {
-      display: inline-flex;
-      min-height: 1.5rem;
-      align-items: center;
-    }
-
-    .install-review a {
-      color: var(--accent);
-      font-weight: 720;
-    }
-
-    .showcase {
-      border-block: 1px solid var(--line);
-      padding-block: clamp(1.5rem, 3vw, 2.5rem);
-    }
-
-    .showcase-grid {
-      display: grid;
-      grid-template-columns: minmax(17rem, 0.68fr) minmax(0, 1.32fr);
-      gap: clamp(1.5rem, 3vw, 2.5rem);
-      align-items: center;
-    }
-
-    .section-copy > p:not(.eyebrow) {
-      max-width: 30rem;
-      color: var(--ink-soft);
-      text-wrap: pretty;
-    }
-
-    .interaction-list {
-      display: grid;
-      gap: 0.85rem;
-      margin: 1.25rem 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .interaction-list li {
-      display: grid;
-      grid-template-columns: 2.4rem 1fr;
-      gap: 0.8rem;
-      align-items: start;
-    }
-
-    .interaction-icon {
-      display: grid;
-      width: 2.4rem;
-      height: 2.4rem;
-      place-items: center;
-      border: 1px solid var(--line);
-      border-radius: 0.72rem;
-      background: var(--surface);
-      color: var(--accent);
-    }
-
-    .interaction-icon svg {
-      width: 1.05rem;
-      height: 1.05rem;
-    }
-
-    .interaction-list strong,
-    .interaction-list span {
       display: block;
-    }
-
-    .interaction-list strong {
-      margin-block-end: 0.1rem;
-      font-size: 0.9rem;
-    }
-
-    .interaction-list span {
-      color: var(--ink-soft);
-      font-size: 0.86rem;
-      line-height: 1.5;
-    }
-
-    .state-heading {
-      margin-block-end: 0.7rem;
-      color: var(--ink-soft);
-      font-size: 0.74rem;
-      font-weight: 800;
-      letter-spacing: 0.1em;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .12em;
       text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 14px;
     }
 
-    .state-list {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.55rem 0.9rem;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .state-list li {
+    /* Command box */
+    .cmd {
       display: flex;
-      align-items: center;
-      gap: 0.48rem;
-      color: var(--ink-soft);
-      font-size: 0.78rem;
-    }
-
-    .state-dot {
-      width: 0.62rem;
-      height: 0.62rem;
-      flex: 0 0 auto;
-      border: 1px solid rgba(0, 0, 0, 0.38);
-      border-radius: 50%;
-    }
-
-    .state-grey { background: #7a7a7a; }
-    .state-amber { background: #f5a623; }
-    .state-green { background: #b1cb21; }
-    .state-red { background: #e04b4f; }
-
-    .usage-figure {
-      margin: 0;
-    }
-
-    .usage-frame {
+      align-items: stretch;
+      background: var(--code-bg);
+      color: var(--code-ink);
+      border-radius: 14px;
       overflow: hidden;
-      border: 1px solid var(--line-strong);
-      border-radius: 1.5rem;
-      background: var(--surface);
       box-shadow: var(--shadow);
     }
 
-    .frame-bar {
-      display: flex;
-      min-height: 2.7rem;
-      align-items: center;
-      justify-content: space-between;
-      border-block-end: 1px solid var(--line);
-      padding-inline: 1rem;
-      color: var(--ink-soft);
-      font-size: 0.72rem;
-      font-weight: 650;
-      letter-spacing: 0.025em;
+    .cmd code {
+      flex: 1;
+      padding: 16px 18px;
+      font: 14px/1.55 var(--mono);
+      white-space: pre-wrap;
+      word-break: break-all;
     }
 
-    .frame-dots {
-      display: flex;
-      gap: 0.35rem;
+    .cmd code::before { content: "PS> "; color: var(--green); }
+
+    .cmd button {
+      flex: none;
+      border: 0;
+      padding: 0 22px;
+      background: var(--green);
+      color: #141a00;
+      font: 700 15px var(--font);
+      cursor: pointer;
     }
 
-    .frame-dots span {
-      width: 0.5rem;
-      height: 0.5rem;
-      border-radius: 50%;
-      background: var(--line-strong);
+    .cmd button:hover { filter: brightness(1.07); }
+    .cmd button:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+
+    .fine {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 12px 2px 0;
     }
 
-    .desktop-preview {
+    .fine a { text-underline-offset: 3px; }
+
+    /* Tray illustration */
+    .scene {
       position: relative;
-      min-height: 20rem;
-      overflow: hidden;
+      aspect-ratio: 5 / 4;
+      border-radius: 28px;
       background:
-        radial-gradient(circle at 23% 35%, var(--screen-glow), transparent 13rem),
-        linear-gradient(145deg, var(--screen-a), var(--screen-b));
-    }
-
-    .desktop-preview::before,
-    .desktop-preview::after {
-      position: absolute;
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      border-radius: 50%;
-      content: "";
-    }
-
-    .desktop-preview::before {
-      width: 21rem;
-      height: 21rem;
-      inset-block-start: -8rem;
-      inset-inline-start: -5rem;
-    }
-
-    .desktop-preview::after {
-      width: 13rem;
-      height: 13rem;
-      inset-block-start: 2rem;
-      inset-inline-start: 5rem;
-    }
-
-    .preview-note {
-      position: absolute;
-      z-index: 2;
-      inset-block-start: 1.25rem;
-      inset-inline-start: 1.35rem;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 999px;
-      background: rgba(5, 12, 8, 0.28);
-      padding: 0.38rem 0.68rem;
-      color: #f3f6f2;
-      font-size: 0.7rem;
-      font-weight: 700;
-      backdrop-filter: blur(0.65rem);
-    }
-
-    .preview-note::before {
-      width: 0.5rem;
-      height: 0.5rem;
-      border-radius: 50%;
-      background: #b1cb21;
-      box-shadow: 0 0 0 3px rgba(177, 203, 33, 0.17);
-      content: "";
-    }
-
-    .tray-menu {
-      position: absolute;
-      z-index: 3;
-      inset-inline-end: 1.5rem;
-      inset-block-end: 4.25rem;
-      width: min(16.5rem, calc(100% - 3rem));
+        radial-gradient(110% 80% at 85% 0%, rgba(177, 203, 33, .28), transparent 60%),
+        radial-gradient(80% 70% at 0% 100%, rgba(90, 176, 255, .16), transparent 60%),
+        linear-gradient(160deg, #2b3a34, #101814);
       overflow: hidden;
-      border: 1px solid var(--line-strong);
-      border-radius: 0.72rem;
-      background: var(--menu);
-      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
-      padding: 0.48rem;
-      color: var(--ink);
-      font-family: "Segoe UI", system-ui, sans-serif;
-      backdrop-filter: blur(1.2rem);
+      box-shadow: var(--shadow);
     }
 
-    .menu-row {
-      display: grid;
-      min-height: 2.15rem;
-      grid-template-columns: 1.25rem 1fr;
-      gap: 0.45rem;
-      align-items: center;
-      border-radius: 0.35rem;
-      padding-inline: 0.5rem;
-      font-size: 0.79rem;
+    .rings {
+      position: absolute;
+      right: 143px;
+      bottom: 28px;
+      width: 900px;
+      height: 900px;
+      transform: translate(50%, 50%);
+      border-radius: 50%;
+      background: repeating-radial-gradient(circle, transparent 0 44px, rgba(177, 203, 33, .3) 45px 47px);
+      -webkit-mask: radial-gradient(circle, #000 0, transparent 62%);
+      mask: radial-gradient(circle, #000 0, transparent 62%);
+      animation: rings 9s infinite;
     }
 
-    .menu-row.muted {
-      color: var(--menu-muted);
+    @keyframes rings {
+      0%, 50% { opacity: .25; }
+      58%, 100% { opacity: 1; }
     }
 
-    .menu-row.action {
-      background: color-mix(in srgb, var(--surface-soft) 84%, transparent);
-      font-weight: 650;
+    .hello {
+      position: absolute;
+      left: 30px;
+      top: 30px;
+      right: 30px;
+      color: #e8eee9;
     }
 
-    .menu-icon {
-      display: grid;
-      width: 1.25rem;
-      height: 1.25rem;
-      place-items: center;
-      color: var(--ink-soft);
-      font-size: 0.8rem;
-    }
-
-    .menu-icon .tray-dot {
-      width: 0.66rem;
-      height: 0.66rem;
-    }
-
-    .menu-separator {
-      height: 1px;
-      margin: 0.35rem 0.45rem;
-      background: var(--line);
-    }
+    .hello b { display: block; font: 800 30px/1.1 var(--display); letter-spacing: -.03em; }
+    .hello small { display: block; margin-top: 6px; opacity: .7; font-size: 15px; }
 
     .taskbar {
       position: absolute;
-      z-index: 2;
-      inset-inline: 0;
-      inset-block-end: 0;
-      display: grid;
-      height: 3.2rem;
-      grid-template-columns: 1fr auto 1fr;
-      align-items: center;
-      border-block-start: 1px solid rgba(255, 255, 255, 0.15);
-      background: var(--taskbar);
-      padding-inline: 0.9rem;
-      backdrop-filter: blur(1rem);
-    }
-
-    .taskbar-apps {
-      display: flex;
-      grid-column: 2;
-      gap: 0.4rem;
-    }
-
-    .taskbar-app {
-      display: grid;
-      width: 1.85rem;
-      height: 1.85rem;
-      place-items: center;
-      border-radius: 0.42rem;
-      background: color-mix(in srgb, var(--surface) 42%, transparent);
-    }
-
-    .windows-mark {
-      display: grid;
-      width: 0.85rem;
-      height: 0.85rem;
-      grid-template-columns: repeat(2, 1fr);
-      grid-template-rows: repeat(2, 1fr);
-      gap: 1px;
-    }
-
-    .windows-mark i {
-      background: var(--ink-soft);
-    }
-
-    .taskbar-search {
-      width: 0.85rem;
-      height: 0.85rem;
-      border: 1.5px solid var(--ink-soft);
-      border-radius: 50%;
-    }
-
-    .taskbar-search::after {
-      display: block;
-      width: 0.35rem;
-      height: 1.5px;
-      transform: translate(0.62rem, 0.67rem) rotate(45deg);
-      background: var(--ink-soft);
-      content: "";
-    }
-
-    .tray-area {
-      display: flex;
-      grid-column: 3;
-      justify-self: end;
-      align-items: center;
-      gap: 0.62rem;
-      color: var(--ink-soft);
-      font-size: 0.66rem;
-    }
-
-    .tray-area .tray-dot {
-      width: 1rem;
-      height: 1rem;
-      border: 2px solid color-mix(in srgb, #b1cb21 50%, var(--ink));
-      box-shadow: 0 0 0 4px rgba(177, 203, 33, 0.16);
-    }
-
-    .tray-chevron {
-      font-size: 0.9rem;
-      transform: translateY(-0.08rem);
-    }
-
-    .clock {
-      display: grid;
-      line-height: 1.15;
-      text-align: end;
-    }
-
-    figcaption {
-      margin-block-start: 0.8rem;
-      color: var(--ink-soft);
-      font-size: 0.76rem;
-      text-align: center;
-    }
-
-    .security-section {
-      padding-block: 1.5rem 1rem;
-    }
-
-    .security-note {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 1rem;
-      align-items: center;
-      border: 1px solid var(--line);
-      border-radius: 1rem;
-      background: var(--surface-soft);
-      padding: 1.2rem 1.35rem;
-    }
-
-    .security-icon {
-      display: grid;
-      width: 2.4rem;
-      height: 2.4rem;
-      place-items: center;
-      border-radius: 0.72rem;
-      background: var(--surface);
-      color: var(--accent);
-    }
-
-    .security-icon svg {
-      width: 1.15rem;
-      height: 1.15rem;
-    }
-
-    .security-note p {
-      margin: 0;
-      color: var(--ink-soft);
-      font-size: 0.86rem;
-    }
-
-    .security-note strong {
-      color: var(--ink);
-    }
-
-    .manager-callout {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 2rem;
-      align-items: center;
-      margin-block: 0 1.5rem;
-      border: 1px solid var(--line);
-      border-radius: 1.35rem;
-      background: var(--surface);
-      box-shadow: var(--shadow-soft);
-      padding: clamp(1.25rem, 2vw, 1.5rem);
-    }
-
-    .manager-callout h2 {
-      margin-block-end: 0.55rem;
-      font-size: clamp(1.45rem, 3vw, 2rem);
-    }
-
-    .manager-callout p {
-      max-width: 43rem;
-      margin: 0;
-      color: var(--ink-soft);
-      font-size: 0.9rem;
-    }
-
-    .primary-link {
-      display: inline-flex;
-      min-height: 2.9rem;
-      align-items: center;
-      justify-content: center;
-      gap: 0.45rem;
-      border: 1px solid var(--accent-line);
-      border-radius: 0.75rem;
-      background: var(--accent-fill);
-      padding-inline: 1rem;
-      color: var(--accent-ink);
-      font-size: 0.86rem;
-      font-weight: 780;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-
-    .primary-link:hover {
-      background: color-mix(in srgb, var(--accent-fill) 86%, white);
-      color: var(--accent-ink);
-    }
-
-    .primary-link svg {
-      width: 0.9rem;
-      height: 0.9rem;
-    }
-
-    .site-footer {
-      border-block-start: 1px solid var(--line);
-      padding-block: 1.25rem;
-    }
-
-    .footer-top {
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 56px;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 2rem;
-    }
-
-    .footer-copy {
-      max-width: 36rem;
-      margin: 0;
-      color: var(--ink-soft);
-      font-size: 0.78rem;
-    }
-
-    .footer-links {
-      display: flex;
-      flex-wrap: wrap;
       justify-content: flex-end;
-      gap: 0.5rem 1rem;
-      margin: 0;
-      padding: 0;
-      list-style: none;
+      gap: 18px;
+      padding: 0 22px;
+      background: rgba(18, 22, 20, .82);
+      color: #e6ebe7;
+      font-size: 12px;
     }
 
-    .footer-links a {
-      display: inline-flex;
-      min-height: 2.75rem;
-      align-items: center;
-      border-radius: 0.4rem;
-      color: var(--ink-soft);
-      font-size: 0.78rem;
-      font-weight: 680;
-    }
-
-    .footer-links a:hover {
-      color: var(--ink);
-    }
-
-    .visually-hidden {
+    .taskbar .apps {
       position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      clip-path: inset(50%);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .taskbar .apps span {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, .12);
+    }
+
+    .taskbar .apps .win {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      background: none;
+      width: 20px;
+      height: 20px;
+    }
+
+    .taskbar .apps .win i { background: #5ab0ff; border-radius: 1px; }
+
+    .taskbar svg { width: 16px; height: 16px; }
+    .clock { text-align: right; line-height: 1.3; opacity: .9; }
+
+    .tray-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid rgba(0, 0, 0, .4);
+      background: var(--grey);
+      animation: dot 9s infinite;
+    }
+
+    .tooltip {
+      position: absolute;
+      right: 40px;
+      bottom: 70px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      background: rgba(36, 41, 38, .96);
+      border: 1px solid rgba(255, 255, 255, .08);
+      color: #eef2ee;
+      font-size: 13px;
       white-space: nowrap;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
     }
 
-    @media (max-width: 58rem) {
-      .hero,
-      .showcase-grid {
-        grid-template-columns: 1fr;
-      }
+    .tooltip span { position: absolute; left: 12px; top: 8px; opacity: 0; }
+    .tooltip .sizer { position: static; visibility: hidden; }
+    .tooltip .t1 { animation: t1 9s infinite; }
+    .tooltip .t2 { animation: t2 9s infinite; }
+    .tooltip .t3 { animation: t3 9s infinite; }
 
-      .hero {
-        gap: 1.5rem;
-      }
-
-      h1 {
-        max-width: 11ch;
-      }
-
-      .showcase-grid {
-        gap: 1.5rem;
-      }
-
-      .section-copy > p:not(.eyebrow) {
-        max-width: 38rem;
-      }
-
-      .state-list {
-        max-width: 24rem;
-      }
-
+    .cursor {
+      position: absolute;
+      width: 22px;
+      right: 117px;
+      bottom: 8px;
+      animation: cursor 9s infinite;
+      filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .5));
     }
 
-    @media (max-width: 43rem) {
-      .shell {
-        width: min(100% - 1.5rem, 72rem);
-      }
-
-      .site-header {
-        min-height: 4.5rem;
-        gap: 0.75rem;
-      }
-
-      .site-nav {
-        gap: 0.35rem;
-      }
-
-      .github-link {
-        padding-inline: 0.35rem;
-      }
-
-      .github-link svg {
-        display: none;
-      }
-
-      .nav-links {
-        display: none;
-      }
-
-      .hero {
-        gap: 1.5rem;
-        padding-block-start: 1.5rem;
-      }
-
-      h1 {
-        font-size: clamp(2.75rem, 12vw, 3.5rem);
-      }
-
-      .trust-list {
-        gap: 0.35rem;
-      }
-
-      .trust-list li {
-        padding: 0.32rem 0.52rem;
-        font-size: 0.74rem;
-      }
-
-      .command-box {
-        grid-template-columns: 1fr;
-      }
-
-      .copy-button {
-        width: 100%;
-      }
-
-      .desktop-preview {
-        min-height: 20rem;
-      }
-
-      .tray-menu {
-        inset-inline-end: 0.75rem;
-        inset-block-end: 3.9rem;
-        width: min(15rem, calc(100% - 1.5rem));
-      }
-
-      .preview-note {
-        inset-block-start: 0.9rem;
-        inset-inline-start: 0.9rem;
-      }
-
-      .taskbar-apps {
-        display: none;
-      }
-
-      .taskbar {
-        grid-template-columns: 1fr;
-      }
-
-      .tray-area {
-        grid-column: 1;
-      }
-
-      .security-note {
-        grid-template-columns: 1fr;
-      }
-
-      .security-icon {
-        display: none;
-      }
-
-      .manager-callout {
-        grid-template-columns: 1fr;
-        gap: 1.35rem;
-      }
-
-      .primary-link {
-        justify-self: stretch;
-      }
-
-      .footer-top {
-        align-items: flex-start;
-        flex-direction: column;
-        gap: 1.25rem;
-      }
-
-      .footer-links {
-        justify-content: flex-start;
-      }
+    .ripple {
+      position: absolute;
+      right: 129px;
+      bottom: 14px;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      opacity: 0;
+      animation: ripple 9s infinite;
     }
 
-    @media (max-width: 23rem) {
-      .state-list {
-        grid-template-columns: 1fr;
-      }
+    @keyframes dot {
+      0%, 23% { background: var(--grey); box-shadow: none; }
+      25%, 52% { background: var(--amber); box-shadow: 0 0 0 0 rgba(245, 166, 35, .6); }
+      38% { box-shadow: 0 0 0 8px rgba(245, 166, 35, 0); }
+      55%, 100% { background: var(--green); box-shadow: 0 0 14px rgba(177, 203, 33, .8); }
+    }
+
+    @keyframes t1 { 0%, 23% { opacity: 1; } 25%, 100% { opacity: 0; } }
+    @keyframes t2 { 0%, 24% { opacity: 0; } 25%, 53% { opacity: 1; } 55%, 100% { opacity: 0; } }
+    @keyframes t3 { 0%, 54% { opacity: 0; } 55%, 100% { opacity: 1; } }
+
+    @keyframes cursor {
+      0% { transform: translate(-160px, -170px); opacity: 0; }
+      6% { opacity: 1; }
+      19% { transform: translate(0, 0); }
+      22% { transform: translate(0, 0) scale(.85); }
+      25% { transform: translate(0, 0); }
+      40% { transform: translate(-130px, -70px); opacity: 1; }
+      48%, 100% { transform: translate(-130px, -70px); opacity: 0; }
+    }
+
+    @keyframes ripple {
+      0%, 21% { opacity: 0; transform: scale(.5); }
+      22% { opacity: .9; transform: scale(.5); }
+      32%, 100% { opacity: 0; transform: scale(1.9); }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      html {
-        scroll-behavior: auto;
-      }
-
-      *,
-      *::before,
-      *::after {
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-      }
+      .tray-dot { animation: none; background: var(--green); }
+      .rings { animation: none; }
+      .tooltip .t1, .tooltip .t2, .cursor, .ripple { animation: none; opacity: 0; }
+      .tooltip .t3 { animation: none; opacity: 1; }
     }
 
-    @media (forced-colors: active) {
-      .brand-dot,
-      .tray-dot,
-      .state-dot,
-      .preview-note::before {
-        forced-color-adjust: none;
-      }
+    /* Sections */
+    section { padding: 88px 0; border-top: 1px solid var(--line); }
 
-      .install-card::before,
-      .eyebrow::before {
-        background: Highlight;
-      }
+    .section-head { max-width: 660px; margin-bottom: 48px; }
+    .section-head p { color: var(--muted); font-size: 19px; margin: 16px 0 0; }
 
-      .install-card,
-      .usage-frame,
-      .manager-callout,
-      .security-note,
-      .icon-button,
-      .copy-button {
-        border-color: CanvasText;
-      }
+    /* Flow */
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      counter-reset: step;
+    }
+
+    .step { position: relative; padding-right: 28px; }
+
+    .node {
+      display: grid;
+      place-items: center;
+      width: 64px;
+      height: 64px;
+      border-radius: 18px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      margin-bottom: 20px;
+    }
+
+    .step:first-child .node { background: var(--green); border-color: var(--green); color: #141a00; }
+    .node svg { width: 30px; height: 30px; }
+
+    .step:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      top: 32px;
+      left: 78px;
+      right: 18px;
+      border-top: 2px dashed var(--line);
+    }
+
+    .step:not(:last-child)::before {
+      content: "";
+      position: absolute;
+      top: 27px;
+      right: 12px;
+      border-style: solid;
+      border-width: 6px 0 6px 8px;
+      border-color: transparent transparent transparent var(--muted);
+    }
+
+    .step h3::before {
+      counter-increment: step;
+      content: counter(step);
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      margin-right: 8px;
+      border-radius: 50%;
+      background: var(--ink);
+      color: var(--bg);
+      font-size: 12px;
+      vertical-align: 2px;
+    }
+
+    .step p { color: var(--muted); margin: 8px 0 0; font-size: 15.5px; }
+    code { font-family: var(--mono); font-size: .9em; }
+
+    .stdin {
+      margin-top: 56px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 32px;
+      align-items: center;
+      padding: 28px;
+      border-radius: var(--radius);
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+
+    .stdin pre {
+      margin: 0;
+      padding: 20px 22px;
+      border-radius: 14px;
+      background: var(--code-bg);
+      color: var(--code-ink);
+      font: 14.5px/1.85 var(--mono);
+      overflow-x: auto;
+    }
+
+    .stdin pre .c { color: #7f8a83; }
+    .stdin pre .g { color: var(--green); }
+    .stdin p { margin: 10px 0 0; color: var(--muted); font-size: 15.5px; }
+
+    /* States */
+    .states {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+
+    .state, .click, .feature {
+      border-radius: var(--radius);
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+
+    .state { padding: 24px; }
+
+    .state i {
+      display: block;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 3px solid rgba(0, 0, 0, .2);
+      margin-bottom: 18px;
+    }
+
+    .state p { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+
+    .menu-demo {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+
+    .click {
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      padding: 22px 24px;
+    }
+
+    .click svg { flex: none; width: 34px; height: 34px; }
+    .click p { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
+
+    /* Features */
+    .features {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .feature { padding: 28px; }
+    .feature svg { width: 28px; height: 28px; color: var(--accent); margin-bottom: 16px; }
+    .feature p { margin: 8px 0 0; color: var(--muted); font-size: 15.5px; }
+
+    /* Fit */
+    .fit {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .fit > div {
+      padding: 28px;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+    }
+
+    .fit ul { margin: 14px 0 0; padding: 0; list-style: none; }
+    .fit li { position: relative; padding-left: 28px; margin: 9px 0; color: var(--muted); font-size: 15.5px; }
+    .fit li::before { position: absolute; left: 0; top: 0; font-weight: 800; }
+    .yes li::before { content: "✓"; color: var(--accent); }
+    .no li::before { content: "×"; color: var(--red); }
+
+    .note {
+      margin: 16px 0 0;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: rgba(245, 166, 35, .12);
+      border: 1px solid rgba(245, 166, 35, .45);
+      font-size: 15.5px;
+    }
+
+    /* Install */
+    .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+
+    .tabs button {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font: 600 15px var(--font);
+      cursor: pointer;
+    }
+
+    .tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .tabs button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+    .install-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 48px;
+      align-items: end;
+    }
+
+    .install-grid ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
+
+    .install-grid li {
+      position: relative;
+      padding: 12px 0 12px 46px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .install-grid li:last-child { border-bottom: 0; }
+
+    .install-grid li::before {
+      counter-increment: n;
+      content: counter(n);
+      position: absolute;
+      left: 0;
+      top: 11px;
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .install-grid li b { color: var(--ink); }
+
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px 28px;
+      justify-content: space-between;
+      padding: 32px 0 48px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    footer ul { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; padding: 0; list-style: none; }
+    footer a { text-underline-offset: 3px; }
+
+    .hero > *, .stdin > *, .install-grid > *, .flow > *, .fit > * { min-width: 0; }
+
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+    @media (max-width: 900px) {
+      .hero, .install-grid, .stdin { grid-template-columns: 1fr; }
+      .hero { gap: 40px; padding-top: 24px; }
+      .flow { grid-template-columns: 1fr 1fr; row-gap: 36px; }
+      .step:nth-child(2)::after, .step:nth-child(2)::before { display: none; }
+      .states, .features { grid-template-columns: 1fr 1fr; }
+    }
+
+    @media (max-width: 600px) {
+      body { font-size: 16px; }
+      nav a:not(:last-child) { display: none; }
+      section { padding: 64px 0; }
+      .flow, .features, .fit, .menu-demo { grid-template-columns: 1fr; }
+      .step::after, .step::before { display: none; }
+      .cmd { flex-direction: column; }
+      .cmd button { padding: 12px; }
+      .hello b { font-size: 24px; }
+      .taskbar .apps { display: none; }
     }
   </style>
 </head>
-<body id="top">
-  <a class="skip-link" href="#main-content">Skip to main content</a>
-
-  <header class="site-header shell">
-    <a class="brand" href="#top" aria-label="TrayTunnel home">
-      <span class="brand-mark" aria-hidden="true"><span class="brand-dot"></span></span>
-      <span class="brand-name" translate="no">TrayTunnel</span>
-    </a>
-
-    <div class="site-nav">
-      <nav aria-label="Primary navigation">
-        <ul class="nav-links">
-          <li><a href="#how-it-works">How it works</a></li>
-        </ul>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#top"><i aria-hidden="true"></i>TrayTunnel</a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/savidini/TrayTunnel">GitHub ↗</a>
       </nav>
-      <div class="header-actions">
-        <a class="github-link" href="https://github.com/savidini/TrayTunnel" rel="noopener noreferrer">
-          <span>GitHub</span>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"></path></svg>
-        </a>
-        <button class="icon-button" id="theme-toggle" type="button" hidden>
-          <svg class="theme-icon-sun" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"></path></svg>
-          <svg class="theme-icon-moon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 15.3A8.6 8.6 0 0 1 8.7 3.8 8.7 8.7 0 1 0 20.2 15.3Z"></path></svg>
-          <span class="visually-hidden" id="theme-label">Switch theme</span>
-        </button>
-      </div>
-    </div>
-  </header>
+    </header>
 
-  <main id="main-content">
-    <section class="hero shell" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="eyebrow">For Windows 10 &amp; 11</p>
-        <h1 id="hero-title">Your Cisco VPN, one click away.</h1>
-        <p class="lede">One-click tray control for your existing Cisco Secure Client or AnyConnect installation.</p>
-        <ul class="trust-list" aria-label="Product qualities">
-          <li><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 10 3 3 7-7"></path></svg>No admin</li>
-          <li><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 10 3 3 7-7"></path></svg>Per-user</li>
-          <li><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 10 3 3 7-7"></path></svg>MIT</li>
-        </ul>
-      </div>
-
-      <div class="install-card">
-        <p class="install-kicker">Install</p>
-        <h2>One command to install.</h2>
-        <p class="install-instruction">Open <strong>Windows PowerShell</strong> as your normal user, paste, and press Enter.</p>
-        <div class="command-box">
-          <pre tabindex="0" aria-label="PowerShell install command"><code id="install-command" translate="no">&amp; ([scriptblock]::Create((irm 'https://savidini.de/TrayTunnel/manage.ps1'))) -Action Install</code></pre>
-          <button class="copy-button" id="copy-button" type="button" hidden>
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9" height="9" rx="2"></rect><path d="M13 7V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h1"></path></svg>
-            <span id="copy-label">Copy</span>
-          </button>
-        </div>
-        <p class="install-status" id="copy-status" role="status">Requires Windows PowerShell 5.1 and an existing Cisco VPN client.</p>
-        <p class="install-meta">
-          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 16 5v4.5c0 3.8-2.4 6.4-6 8-3.6-1.6-6-4.2-6-8V5l6-2.5Z"></path><path d="m7.2 10 1.8 1.8 3.8-4"></path></svg>
-          Adds a Start Menu shortcut, starts with Windows, and launches the tray.
-        </p>
-        <p class="install-review">
-          <a href="./manage.ps1">Review source</a>
-          <a href="./manage.ps1.sha256">SHA-256</a>
-        </p>
-      </div>
-    </section>
-
-    <section class="showcase" id="how-it-works" aria-labelledby="usage-title">
-      <div class="showcase-grid shell">
-        <div class="section-copy">
-          <p class="eyebrow">Everyday use</p>
-          <h2 id="usage-title">The whole app, at a glance.</h2>
-          <p>Tray icon only, with no dashboard or open window.</p>
-          <ul class="interaction-list">
-            <li>
-              <span class="interaction-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2.5h7a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3Z"></path><path d="M10 2.5v5M3.5 8h13"></path></svg></span>
-              <span><strong>Left-click</strong><span>Connect, disconnect, or cancel.</span></span>
-            </li>
-            <li>
-              <span class="interaction-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2.5h7a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3Z"></path><path d="M10 2.5v5M3.5 8h13"></path><circle cx="13.1" cy="5.2" r=".8" fill="currentColor" stroke="none"></circle></svg></span>
-              <span><strong>Right-click</strong><span>Status, settings, startup, and exit.</span></span>
-            </li>
-          </ul>
-          <p class="state-heading">Dot status</p>
-          <ul class="state-list">
-            <li><span class="state-dot state-grey"></span>Grey · Disconnected</li>
-            <li><span class="state-dot state-amber"></span>Amber · Connecting / disconnecting</li>
-            <li><span class="state-dot state-green"></span>Green · Connected</li>
-            <li><span class="state-dot state-red"></span>Red · Error / connection lost</li>
-          </ul>
-        </div>
-
-        <figure class="usage-figure" aria-labelledby="usage-caption">
-          <div class="usage-frame" aria-hidden="true">
-            <div class="frame-bar"><span>Usage preview</span><span class="frame-dots"><span></span><span></span><span></span></span></div>
-            <div class="desktop-preview">
-              <span class="preview-note">Connected</span>
-              <div class="tray-menu">
-                <div class="menu-row muted"><span class="menu-icon"><span class="tray-dot"></span></span><span>Status: Connected</span></div>
-                <div class="menu-separator"></div>
-                <div class="menu-row action"><span class="menu-icon">↕</span><span>Disconnect</span></div>
-                <div class="menu-row"><span class="menu-icon">⚙</span><span>Settings...</span></div>
-                <div class="menu-row"><span class="menu-icon">✓</span><span>Start with Windows</span></div>
-                <div class="menu-separator"></div>
-                <div class="menu-row"><span class="menu-icon"></span><span>Exit</span></div>
-              </div>
-              <div class="taskbar">
-                <div class="taskbar-apps">
-                  <span class="taskbar-app"><span class="windows-mark"><i></i><i></i><i></i><i></i></span></span>
-                  <span class="taskbar-app"><span class="taskbar-search"></span></span>
-                </div>
-                <div class="tray-area"><span class="tray-chevron">⌃</span><span class="tray-dot"></span><span>⌁</span><span class="clock"><span>10:42</span><span>22/08</span></span></div>
-              </div>
-            </div>
+    <main id="top">
+      <div class="hero">
+        <div>
+          <span class="eyebrow">For Cisco Secure Client &amp; AnyConnect</span>
+          <h1>Your VPN,<br>one click<span class="dot-word" aria-hidden="true"></span></h1>
+          <p class="lead">TrayTunnel is a tiny Windows tray icon that connects your existing Cisco VPN for you. No password typing, no Cisco window, no admin rights.</p>
+          <div class="cmd">
+            <code id="install-command" translate="no">&amp; ([scriptblock]::Create((irm 'https://savidini.de/TrayTunnel/manage.ps1'))) -Action Install</code>
+            <button type="button" data-copy="install-command">Copy</button>
           </div>
-          <figcaption id="usage-caption">Connected tray menu.</figcaption>
-        </figure>
+          <p class="fine">Paste into a normal Windows PowerShell window. <a href="./manage.ps1">Review the script</a> · <a href="./manage.ps1.sha256">SHA-256</a></p>
+        </div>
+
+        <div class="scene" role="img" aria-label="Animation: clicking the TrayTunnel icon in the Windows taskbar turns it from grey to amber to green as the VPN connects.">
+          <div class="rings" aria-hidden="true"></div>
+          <div class="hello">
+            <b>Click. Connected.</b>
+            <small>Everything happens in the notification area.</small>
+          </div>
+          <div class="tooltip" aria-hidden="true">
+            <span class="sizer">TrayTunnel - Disconnected</span>
+            <span class="t1">TrayTunnel - Disconnected</span>
+            <span class="t2">TrayTunnel - Connecting</span>
+            <span class="t3">TrayTunnel - Connected</span>
+          </div>
+          <div class="taskbar" aria-hidden="true">
+            <div class="apps"><span class="win"><i></i><i></i><i></i><i></i></span><span></span><span></span><span></span></div>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 10l4-4 4 4"/></svg>
+            <span class="tray-dot"></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.5 6a9.5 9.5 0 0 1 13 0M4 8.8a6 6 0 0 1 8 0M6.4 11.4a2.6 2.6 0 0 1 3.2 0"/><circle cx="8" cy="13.6" r=".6" fill="currentColor"/></svg>
+            <span class="clock">08:41<br>09/12/2026</span>
+          </div>
+          <span class="ripple" aria-hidden="true"></span>
+          <svg class="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l15 11-6.5 1.2L16 21l-3 1.4-3.4-6.9L4 19.6z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        </div>
       </div>
-    </section>
 
-    <section class="security-section shell" aria-label="Credential security">
-      <aside class="security-note" aria-label="Credential security">
-        <span class="security-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="12" height="9" rx="2"></rect><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2M10 11.5v2"></path></svg></span>
-        <p><strong>Your password is protected with Windows DPAPI for your user.</strong></p>
-      </aside>
-    </section>
+      <section id="how">
+        <div class="section-head">
+          <span class="eyebrow">How it works</span>
+          <h2>A shortcut through Cisco's own tools.</h2>
+          <p>TrayTunnel doesn't replace your VPN. It types into Cisco's command-line client for you, so your company's profiles, policies and agent stay fully in charge.</p>
+        </div>
 
-    <section class="manager-callout shell" aria-labelledby="manager-title">
-      <div><p class="install-kicker">Later</p><h2 id="manager-title">Install, update, or uninstall.</h2><p>Run the same command without <code translate="no">-Action Install</code> to open the manager menu.</p></div>
-      <a class="primary-link" href="https://github.com/savidini/TrayTunnel#quick-install-update-or-uninstall" rel="noopener noreferrer">View manager options<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 5 5 5-5 5"></path></svg></a>
-    </section>
-  </main>
+        <div class="flow">
+          <div class="step">
+            <div class="node"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/></svg></div>
+            <h3>You click</h3>
+            <p>Left-click the tray icon. Click again while it's amber to cancel.</p>
+          </div>
+          <div class="step">
+            <div class="node"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+            <h3>TrayTunnel</h3>
+            <p>Unlocks your saved password, encrypted with Windows DPAPI for your account only.</p>
+          </div>
+          <div class="step">
+            <div class="node"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></div>
+            <h3>vpncli.exe</h3>
+            <p>Cisco's own command-line client receives the address, username and password through standard input.</p>
+          </div>
+          <div class="step">
+            <div class="node"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div>
+            <h3>Cisco agent</h3>
+            <p>Cisco's VPN agent service builds the tunnel, exactly as it does for Cisco's own app.</p>
+          </div>
+        </div>
 
-  <footer class="site-footer">
-    <div class="footer-top shell">
-      <p class="footer-copy">MIT licensed. Not affiliated with or endorsed by Cisco.</p>
-      <nav aria-label="Project links">
-        <ul class="footer-links">
-          <li><a href="https://github.com/savidini/TrayTunnel#readme" rel="noopener noreferrer">Documentation</a></li>
-          <li><a href="https://github.com/savidini/TrayTunnel/releases/latest" rel="noopener noreferrer">Latest release</a></li>
-          <li><a href="./manage.ps1">Manager source</a></li>
-          <li><a href="./manage.ps1.sha256">Checksum</a></li>
-          <li><a href="https://github.com/savidini/TrayTunnel/blob/main/LICENSE" rel="noopener noreferrer">License</a></li>
-        </ul>
-      </nav>
-    </div>
-  </footer>
+        <div class="stdin">
+          <pre aria-label="What TrayTunnel sends to vpncli.exe"><span class="c"># piped into vpncli.exe -s, never written to disk</span>
+<span class="g">connect</span> vpn.example.com
+alice
+••••••••••</pre>
+          <div>
+            <h3>Nothing to see, nothing left behind</h3>
+            <p>The password exists in plain text only in memory, while it's handed to Cisco. It never appears in process arguments, environment variables, temporary files or the log.</p>
+            <p>While connected, a hidden Cisco CLI listener stays registered so status changes reach the icon right away.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="use">
+        <div class="section-head">
+          <span class="eyebrow">Everyday use</span>
+          <h2>One dot tells you everything.</h2>
+          <p>There's no window to manage. The icon's color is the status.</p>
+        </div>
+
+        <div class="states">
+          <div class="state"><i style="background:var(--grey)"></i><h3>Grey</h3><p>Disconnected, cancelled, or VPN off on the company network.</p></div>
+          <div class="state"><i style="background:var(--amber)"></i><h3>Amber</h3><p>Connecting, reconnecting, waiting for a network, or disconnecting.</p></div>
+          <div class="state"><i style="background:var(--green)"></i><h3>Green</h3><p>Connected. Click to disconnect.</p></div>
+          <div class="state"><i style="background:var(--red)"></i><h3>Red</h3><p>Connection failed or lost, or Cisco's state couldn't be read.</p></div>
+        </div>
+
+        <div class="menu-demo">
+          <div class="click">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v1h6z" fill="var(--green)"/><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/></svg>
+            <div><h3>Left-click</h3><p>Connect, disconnect, or cancel a pending connection.</p></div>
+          </div>
+          <div class="click">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3a6 6 0 0 1 6 6v1h-6z" fill="var(--green)"/><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/></svg>
+            <div><h3>Right-click</h3><p>Status, Settings, Start with Windows, and Exit.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="section-head">
+          <span class="eyebrow">Features</span>
+          <h2>Small on purpose.</h2>
+        </div>
+        <div class="features">
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>
+            <h3>Off at the office</h3>
+            <p>Optionally enter your company DNS suffix. When your Ethernet or Wi-Fi matches it, TrayTunnel disconnects and keeps the VPN off.</p>
+          </div>
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+            <h3>No admin rights</h3>
+            <p>Installs for your user only, in your profile. It refuses to run elevated and never changes Cisco software.</p>
+          </div>
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/></svg>
+            <h3>Finds Cisco itself</h3>
+            <p>Detects Secure Client 5.x first, then legacy AnyConnect 4.x, and keeps working after an in-place Cisco upgrade.</p>
+          </div>
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+            <h3>Starts with Windows</h3>
+            <p>Ready in the tray after you sign in. Toggle it from the right-click menu.</p>
+          </div>
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 14l2 2 4-4"/></svg>
+            <h3>Verified updates</h3>
+            <p>The manager checks the size, SHA-256 hash and version of each release before it installs or updates.</p>
+          </div>
+          <div class="feature">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg>
+            <h3>One readable script</h3>
+            <p>Plain Windows PowerShell 5.1 with no dependencies. MIT licensed and easy to audit.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="fit">
+        <div class="section-head">
+          <span class="eyebrow">Is it for you?</span>
+          <h2>Built for password logins.</h2>
+        </div>
+        <div class="fit">
+          <div class="yes">
+            <h3>Works with</h3>
+            <ul>
+              <li>Windows 10 or 11 with Windows PowerShell 5.1</li>
+              <li>Cisco Secure Client 5.x or Cisco AnyConnect 4.x</li>
+              <li>Gateways that ask for address, username, then password</li>
+              <li>Push approvals on your phone, depending on the gateway</li>
+            </ul>
+          </div>
+          <div class="no">
+            <h3>Not for</h3>
+            <ul>
+              <li>Browser sign-in such as SAML or Microsoft Entra ID</li>
+              <li>Separate or changing one-time passcodes</li>
+              <li>Certificate pickers or group menus before login</li>
+              <li>Varying sequences of policy questions</li>
+            </ul>
+          </div>
+        </div>
+        <p class="note"><b>Close Cisco's own app.</b> Cisco lets only one app control the VPN, so turn off autostart for the Cisco Secure Client window and exit it from its tray icon. Keep Cisco's VPN agent service running; TrayTunnel needs it.</p>
+      </section>
+
+      <section id="install">
+        <div class="install-grid">
+          <div>
+            <span class="eyebrow">Install</span>
+            <h2 style="margin-bottom:28px">Up and running in a minute.</h2>
+            <div class="tabs" role="tablist" aria-label="Manager action">
+              <button type="button" role="tab" aria-selected="true" data-action="Install">Install</button>
+              <button type="button" role="tab" aria-selected="false" data-action="Update">Update</button>
+              <button type="button" role="tab" aria-selected="false" data-action="Uninstall">Uninstall</button>
+              <button type="button" role="tab" aria-selected="false" data-action="">Menu</button>
+            </div>
+            <div class="cmd" role="tabpanel">
+              <code id="action-command" translate="no">&amp; ([scriptblock]::Create((irm 'https://savidini.de/TrayTunnel/manage.ps1'))) -Action Install</code>
+              <button type="button" data-copy="action-command">Copy</button>
+            </div>
+            <p class="fine" id="action-hint">Adds a Start Menu shortcut, enables Start with Windows, and launches the tray.</p>
+          </div>
+          <ol>
+            <li>Open <b>Windows PowerShell</b> as your normal user.</li>
+            <li>Paste the command and press <b>Enter</b>.</li>
+            <li>Enter your VPN address, username and password <b>once</b>.</li>
+            <li><b>Click the dot</b> whenever you need the VPN.</li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>MIT licensed. Not affiliated with or endorsed by Cisco.</span>
+      <ul>
+        <li><a href="https://github.com/savidini/TrayTunnel#readme">Documentation</a></li>
+        <li><a href="https://github.com/savidini/TrayTunnel/releases/latest">Latest release</a></li>
+        <li><a href="./manage.ps1">Manager source</a></li>
+        <li><a href="./manage.ps1.sha256">Checksum</a></li>
+        <li><a href="https://github.com/savidini/TrayTunnel/blob/main/LICENSE">License</a></li>
+      </ul>
+    </footer>
+  </div>
+
+  <p class="sr" id="copy-status" role="status" aria-live="polite"></p>
 
   <script>
     (() => {
-      const root = document.documentElement;
-      const themeButton = document.getElementById('theme-toggle');
-      const themeLabel = document.getElementById('theme-label');
-      const lightThemeColor = document.getElementById('theme-color-light');
-      const darkThemeColor = document.getElementById('theme-color-dark');
-      const colorPreference = window.matchMedia('(prefers-color-scheme: dark)');
-      const resolvedTheme = () => root.dataset.theme || (colorPreference.matches ? 'dark' : 'light');
-
-      const updateThemeControl = () => {
-        const isDark = resolvedTheme() === 'dark';
-        themeButton.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
-        themeLabel.textContent = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+      const base = "& ([scriptblock]::Create((irm 'https://savidini.de/TrayTunnel/manage.ps1')))";
+      const hints = {
+        Install: 'Adds a Start Menu shortcut, enables Start with Windows, and launches the tray.',
+        Update: 'Closes the running tray, installs the latest verified release, and starts it again. Your settings are kept.',
+        Uninstall: 'Closes the tray and removes its files, shortcuts, startup entry and saved settings. Cisco software is not touched.',
+        '': 'Opens a small menu to install, update, check the status, or uninstall.'
       };
+      const status = document.getElementById('copy-status');
 
-      const applyTheme = (theme) => {
-        root.dataset.theme = theme;
-        lightThemeColor.media = theme === 'light' ? 'all' : 'not all';
-        darkThemeColor.media = theme === 'dark' ? 'all' : 'not all';
-        try {
-          localStorage.setItem('traytunnel-theme', theme);
-        } catch {
-          // The selected theme still applies for this page view.
-        }
-        updateThemeControl();
-      };
-
-      themeButton.addEventListener('click', () => applyTheme(resolvedTheme() === 'dark' ? 'light' : 'dark'));
-      colorPreference.addEventListener?.('change', () => {
-        if (!root.dataset.theme) updateThemeControl();
+      document.querySelectorAll('[data-copy]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const source = document.getElementById(button.dataset.copy);
+          try {
+            await navigator.clipboard.writeText(source.textContent);
+            button.textContent = 'Copied';
+            status.textContent = 'Command copied to the clipboard.';
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(source);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            button.textContent = 'Press Ctrl+C';
+          }
+          setTimeout(() => { button.textContent = 'Copy'; }, 1800);
+        });
       });
-      updateThemeControl();
-      themeButton.hidden = false;
 
-      const copyButton = document.getElementById('copy-button');
-      const copyLabel = document.getElementById('copy-label');
-      const copyStatus = document.getElementById('copy-status');
-      const installCommand = document.getElementById('install-command');
-      const defaultStatus = copyStatus.textContent;
-      let resetTimer;
-
-      copyButton.addEventListener('click', async () => {
-        window.clearTimeout(resetTimer);
-        try {
-          if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
-          await navigator.clipboard.writeText(installCommand.textContent);
-          copyLabel.textContent = 'Copied';
-          copyStatus.textContent = 'Install command copied to the clipboard.';
-          resetTimer = window.setTimeout(() => {
-            copyLabel.textContent = 'Copy';
-            copyStatus.textContent = defaultStatus;
-          }, 2400);
-        } catch {
-          const selection = window.getSelection();
-          const range = document.createRange();
-          range.selectNodeContents(installCommand);
-          selection.removeAllRanges();
-          selection.addRange(range);
-          copyStatus.textContent = 'Copy was blocked; the command is selected for you.';
-        }
+      const tabs = document.querySelectorAll('[data-action]');
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          tabs.forEach((other) => other.setAttribute('aria-selected', String(other === tab)));
+          const action = tab.dataset.action;
+          document.getElementById('action-command').textContent = action ? `${base} -Action ${action}` : base;
+          document.getElementById('action-hint').textContent = hints[action];
+        });
       });
-      copyButton.hidden = false;
     })();
   </script>
 </body>
