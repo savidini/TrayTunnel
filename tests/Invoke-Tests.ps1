@@ -61,7 +61,7 @@ foreach ($powerShellFile in (Get-ChildItem -LiteralPath $repositoryRoot -Recurse
 . $scriptPath
 Assert-Equal 'TrayTunnel' $script:ProductName 'the display product name must use the neutral application identity'
 Assert-Equal 'TrayTunnel' $script:AppId 'the per-user application ID must use the neutral identity'
-Assert-Equal '0.3.4' $script:Version 'the application version must match the release being prepared'
+Assert-Equal '0.4.0' $script:Version 'the application version must match the release being prepared'
 Assert-True ($script:InstalledScriptPath.EndsWith('\TrayTunnel\TrayTunnel.ps1')) 'the install namespace and script name must be TrayTunnel'
 Assert-True ($script:LogPath.EndsWith('\TrayTunnel\TrayTunnel.log')) 'the log namespace and file name must be TrayTunnel'
 Assert-Equal 'AnyConnectTray' $script:LegacyAppId 'the former application ID must remain available only for migration'
@@ -482,6 +482,27 @@ foreach ($color in @('#7A7A7A', '#F5A623', '#B1CB21', '#E04B4F')) {
         $testIcon.Dispose()
     }
 }
+
+Initialize-SettingsUi
+$settingsControlNames = @(
+    'ConnectionNav', 'NetworkNav', 'AdvancedNav', 'ConnectionPage', 'NetworkPage', 'AdvancedPage',
+    'VersionText', 'IntroText', 'AddressBox', 'UsernameBox', 'PasswordBox', 'PasswordHint',
+    'ClearPassword', 'AutoDisconnect', 'SuffixBox', 'CliBox', 'DetectButton', 'AcceptBanner',
+    'ErrorBar', 'ErrorText', 'SaveButton', 'CancelButton'
+)
+$settingsWindow = New-SettingsWindow
+foreach ($controlName in $settingsControlNames) {
+    Assert-True ($null -ne $settingsWindow.FindName($controlName)) "the settings window must contain $controlName"
+}
+Assert-True ($settingsWindow.FindName('SaveButton').IsDefault) 'Enter must save the settings'
+Assert-True ($settingsWindow.FindName('CancelButton').IsCancel) 'Escape must cancel the settings window'
+foreach ($theme in @('Light', 'Dark', 'HighContrast')) {
+    Set-SettingsWindowTheme -Window $settingsWindow -Theme $theme
+    Assert-True ($null -ne $settingsWindow.Resources['Window']) "the $theme theme must colour the settings window"
+}
+Assert-Equal (@((Get-SettingsPalette -Theme Light).Keys | Sort-Object) -join ',') (@((Get-SettingsPalette -Theme Dark).Keys | Sort-Object) -join ',') 'light and dark must define the same colours'
+Assert-True ((Get-SettingsTheme) -in @('Light', 'Dark', 'HighContrast')) 'the Windows theme must map to a known palette'
+$settingsWindow.Close()
 
 $originalLocalAppData = $script:LocalAppData
 $testPreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('TrayTunnel.Preferences.' + [Guid]::NewGuid().ToString('N'))
