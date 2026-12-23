@@ -61,7 +61,7 @@ foreach ($powerShellFile in (Get-ChildItem -LiteralPath $repositoryRoot -Recurse
 . $scriptPath
 Assert-Equal 'TrayTunnel' $script:ProductName 'the display product name must use the neutral application identity'
 Assert-Equal 'TrayTunnel' $script:AppId 'the per-user application ID must use the neutral identity'
-Assert-Equal '0.3.3' $script:Version 'the application version must match the release being prepared'
+Assert-Equal '0.3.4' $script:Version 'the application version must match the release being prepared'
 Assert-True ($script:InstalledScriptPath.EndsWith('\TrayTunnel\TrayTunnel.ps1')) 'the install namespace and script name must be TrayTunnel'
 Assert-True ($script:LogPath.EndsWith('\TrayTunnel\TrayTunnel.log')) 'the log namespace and file name must be TrayTunnel'
 Assert-Equal 'AnyConnectTray' $script:LegacyAppId 'the former application ID must remain available only for migration'
@@ -534,6 +534,15 @@ try {
     Assert-Equal $true $roundTrippedSettings.AutoDisconnectOnCompanyNetwork 'the automatic disconnect preference must survive saving and reloading'
     Assert-Equal 'office.example.com' $roundTrippedSettings.CompanyDnsSuffix 'the normalized company suffix must survive saving and reloading'
 
+    $unicodeSettings.Username = 'replaced-user'
+    Save-AppSettings -Settings $unicodeSettings
+    Assert-Equal 'replaced-user' (Read-AppSettings).Username 'saving again must replace the existing settings'
+    (Get-Item -LiteralPath $script:SettingsPath).IsReadOnly = $true
+    $unicodeSettings.Username = $unicodeUsername
+    Save-AppSettings -Settings $unicodeSettings
+    Assert-Equal $unicodeUsername (Read-AppSettings).Username 'read-only settings must remain replaceable'
+    Assert-Equal 0 @(Get-ChildItem -LiteralPath $testSettingsDirectory -Filter 'settings.*.tmp' -File).Count 'saving settings must not leave temporary files'
+
     $emptyRule = $unicodeSettings.PSObject.Copy()
     $emptyRule.CompanyDnsSuffix = ''
     Assert-Throws -Because 'an enabled rule must require a suffix' -MessagePattern '*Enter a company DNS suffix*' -Operation {
@@ -837,6 +846,33 @@ finally {
     if (Test-Path -LiteralPath $atomicCopyDirectory -PathType Container) {
         [IO.Directory]::Delete($atomicCopyDirectory, $true)
     }
+}
+
+$originalSystemRoot = $env:SystemRoot
+try {
+    $env:SystemRoot = 'C:\untrusted'
+    $trustedHostPath = Get-WindowsPowerShellPath
+}
+finally {
+    $env:SystemRoot = $originalSystemRoot
+}
+Assert-True ($trustedHostPath -ieq (Join-Path $originalSystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')) 'an inherited SystemRoot value must not select the PowerShell host'
+
+$startInfoCliPath = 'C:\Program Files (x86)\Cisco\Cisco Secure Client\vpncli.exe'
+foreach ($startInfoCase in @(
+    [pscustomobject]@{ Operation = 'Status'; Arguments = 'state'; UsesInput = $false }
+    [pscustomobject]@{ Operation = 'Connect'; Arguments = '-s'; UsesInput = $true }
+    [pscustomobject]@{ Operation = 'Disconnect'; Arguments = 'disconnect'; UsesInput = $false }
+    [pscustomobject]@{ Operation = 'NotificationListener'; Arguments = '-s'; UsesInput = $true }
+)) {
+    $cliStartInfo = New-VpnCliStartInfo -VpnCliPath $startInfoCliPath -Operation $startInfoCase.Operation
+    Assert-Equal $startInfoCliPath $cliStartInfo.FileName 'the Cisco CLI must be started by its full path'
+    Assert-Equal $startInfoCase.Arguments $cliStartInfo.Arguments 'Cisco CLI arguments must match the operation'
+    Assert-Equal $startInfoCase.UsesInput $cliStartInfo.RedirectStandardInput 'only response-file operations may use standard input'
+    Assert-Equal (Split-Path -Parent $startInfoCliPath) $cliStartInfo.WorkingDirectory 'the Cisco CLI must not inherit the working directory of the tray'
+    Assert-Equal $false $cliStartInfo.UseShellExecute 'the Cisco CLI must not start through the shell'
+    Assert-Equal $true $cliStartInfo.CreateNoWindow 'the Cisco CLI must stay hidden'
+    Assert-Equal $true ($cliStartInfo.RedirectStandardOutput -and $cliStartInfo.RedirectStandardError) 'Cisco CLI output must be captured'
 }
 
 $tempShortcutPath = Join-Path ([IO.Path]::GetTempPath()) ('TrayTunnel.Tests.' + [Guid]::NewGuid().ToString('N') + '.lnk')

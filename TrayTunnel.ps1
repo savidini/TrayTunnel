@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:ProductName = 'TrayTunnel'
 $script:AppId = 'TrayTunnel'
-$script:Version = '0.3.3'
+$script:Version = '0.3.4'
 $script:SettingsSchemaVersion = 1
 $script:RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $script:LocalAppData = [Environment]::GetFolderPath('LocalApplicationData')
@@ -66,7 +66,9 @@ $script:LegacyStartMenuShortcutPath = Join-Path ([Environment]::GetFolderPath('P
 $script:LegacyDesktopShortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'AnyConnect Tray.lnk'
 
 function Get-WindowsPowerShellPath {
-    $path = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    # Ask Windows for the system directory; the SystemRoot variable is inherited
+    # from the caller and could name another interpreter.
+    $path = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Windows PowerShell 5.1 was not found at: $path"
     }
@@ -590,7 +592,21 @@ function Save-AppSettings {
 
     try {
         [IO.File]::WriteAllText($temporaryPath, $json, $utf8WithoutBom)
-        Move-Item -LiteralPath $temporaryPath -Destination $script:SettingsPath -Force
+        $replaced = $false
+        if (Test-Path -LiteralPath $script:SettingsPath -PathType Leaf) {
+            try {
+                # Replace in one step. Move-Item -Force deletes the old file first,
+                # so an interruption could lose the saved settings.
+                [IO.File]::Replace($temporaryPath, $script:SettingsPath, [NullString]::Value)
+                $replaced = $true
+            }
+            catch {
+                # Some file systems and read-only files do not support replacement.
+            }
+        }
+        if (-not $replaced) {
+            Move-Item -LiteralPath $temporaryPath -Destination $script:SettingsPath -Force
+        }
     }
     finally {
         if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
@@ -1209,6 +1225,9 @@ function Start-AppProcess {
     $startInfo = New-Object Diagnostics.ProcessStartInfo
     $startInfo.FileName = Get-WindowsPowerShellPath
     $startInfo.Arguments = Get-AppArguments -ScriptPath $ScriptPath -NoConsoleHost
+    # Do not inherit the caller's folder: the tray would keep it locked, and an
+    # exiting tray could block uninstall from removing the application folder.
+    $startInfo.WorkingDirectory = [Environment]::SystemDirectory
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
@@ -1519,7 +1538,13 @@ function Copy-FileAtomically {
     finally {
         foreach ($temporaryPath in @($stagingPath, $backupPath)) {
             if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
-                [IO.File]::Delete($temporaryPath)
+                try {
+                    [IO.File]::Delete($temporaryPath)
+                }
+                catch {
+                    # A briefly locked leftover must not fail a completed copy or
+                    # hide the real error. Uninstall removes these files.
+                }
             }
         }
     }
@@ -2589,14 +2614,7 @@ function Invoke-ReadOnlyHealthCheck {
         }
         $result.AgentService = if ($null -eq $service) { 'Not found' } else { [string]$service.Status }
 
-        $startInfo = New-Object Diagnostics.ProcessStartInfo
-        $startInfo.FileName = $vpnCliPath
-        $startInfo.Arguments = 'state'
-        $startInfo.UseShellExecute = $false
-        $startInfo.CreateNoWindow = $true
-        $startInfo.RedirectStandardInput = $false
-        $startInfo.RedirectStandardOutput = $true
-        $startInfo.RedirectStandardError = $true
+        $startInfo = New-VpnCliStartInfo -VpnCliPath $vpnCliPath -Operation 'Status'
 
         $process = New-Object Diagnostics.Process
         $process.StartInfo = $startInfo
@@ -2775,6 +2793,31 @@ function Test-VpnCliUsesStandardInput {
     return $Operation -in @('Connect', 'NotificationListener')
 }
 
+function New-VpnCliStartInfo {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$VpnCliPath,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Status', 'Connect', 'Disconnect', 'NotificationListener')]
+        [string]$Operation
+    )
+
+    $startInfo = New-Object Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $VpnCliPath
+    $startInfo.Arguments = Get-VpnCliArguments -Operation $Operation
+    # Windows also searches the working directory for DLLs. Use Cisco's protected
+    # folder so the process that receives the password never inherits another one.
+    $startInfo.WorkingDirectory = Split-Path -Parent $VpnCliPath
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $startInfo.RedirectStandardInput = Test-VpnCliUsesStandardInput -Operation $Operation
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    return $startInfo
+}
+
 function Get-CliOperationTransport {
     param(
         [Parameter(Mandatory = $true)]
@@ -2941,15 +2984,7 @@ function Start-CliNotificationListener {
 
     $process = $null
     try {
-        $startInfo = New-Object Diagnostics.ProcessStartInfo
-        $startInfo.FileName = $vpnCliPath
-        $startInfo.Arguments = Get-VpnCliArguments -Operation 'NotificationListener'
-        $startInfo.UseShellExecute = $false
-        $startInfo.CreateNoWindow = $true
-        $startInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-        $startInfo.RedirectStandardInput = $true
-        $startInfo.RedirectStandardOutput = $true
-        $startInfo.RedirectStandardError = $true
+        $startInfo = New-VpnCliStartInfo -VpnCliPath $vpnCliPath -Operation 'NotificationListener'
 
         $process = New-Object Diagnostics.Process
         $process.StartInfo = $startInfo
@@ -3310,15 +3345,7 @@ function Start-CliOperation {
 
     $process = $null
     try {
-        $startInfo = New-Object Diagnostics.ProcessStartInfo
-        $startInfo.FileName = $vpnCliPath
-        $startInfo.Arguments = Get-VpnCliArguments -Operation $Operation
-        $startInfo.UseShellExecute = $false
-        $startInfo.CreateNoWindow = $true
-        $startInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
-        $startInfo.RedirectStandardInput = Test-VpnCliUsesStandardInput -Operation $Operation
-        $startInfo.RedirectStandardOutput = $true
-        $startInfo.RedirectStandardError = $true
+        $startInfo = New-VpnCliStartInfo -VpnCliPath $vpnCliPath -Operation $Operation
 
         $process = New-Object Diagnostics.Process
         $process.StartInfo = $startInfo
@@ -3960,6 +3987,10 @@ function Invoke-TrayAction {
         }
     }
     catch {
+        # The dialog below can stay open for a long time; drop the secrets first.
+        $password = $null
+        $inputText = $null
+        $connectInputParameters = $null
         Set-ApplicationState -State 'DisconnectedError' -Detail 'Stored password is unavailable'
         Write-AppLog -Level 'ERROR' -Message ("Could not prepare the connection: {0}" -f $_.Exception.Message)
         Show-SettingsDialog
@@ -3967,6 +3998,7 @@ function Invoke-TrayAction {
     finally {
         $password = $null
         $inputText = $null
+        $connectInputParameters = $null
     }
 }
 function Show-SettingsDialog {

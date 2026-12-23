@@ -87,6 +87,38 @@ Assert-Throws -Because 'custom release roots must not hide path data in a query 
 Assert-Throws -Because 'asset names must not permit path traversal' -MessagePattern '*Invalid release asset name*' -Operation {
     Get-ReleaseAssetUri -ReleaseRootUri $customRoot -AssetName '../TrayTunnel.ps1' | Out-Null
 }
+
+Assert-Equal 'https://downloads.example.com/files/app.ps1' (Resolve-RedirectUri -CurrentUri ([uri]'https://downloads.example.com/latest/app.ps1') -Location '/files/app.ps1').AbsoluteUri 'a relative redirect must resolve against the current address'
+Assert-Equal 'https://cdn.example.com/app.ps1?token=a%2Fb' (Resolve-RedirectUri -CurrentUri $assetUri -Location 'https://cdn.example.com/app.ps1?token=a%2Fb').AbsoluteUri 'a signed redirect address must be preserved'
+Assert-Throws -Because 'every redirect hop must use HTTPS' -MessagePattern '*Only absolute HTTPS*' -Operation {
+    Resolve-RedirectUri -CurrentUri $assetUri -Location 'http://cdn.example.com/app.ps1' | Out-Null
+}
+Assert-Throws -Because 'a redirect must name an address' -MessagePattern '*redirect without an address*' -Operation {
+    Resolve-RedirectUri -CurrentUri $assetUri -Location '' | Out-Null
+}
+foreach ($redirectCode in @(301, 302, 303, 307, 308)) {
+    Assert-Equal $true (Test-RedirectStatusCode -StatusCode $redirectCode) 'standard redirects must be followed'
+}
+Assert-Equal $false (Test-RedirectStatusCode -StatusCode 200) 'a successful response must not be treated as a redirect'
+
+$tls12 = [int][Net.SecurityProtocolType]::Tls12
+Assert-Equal $tls12 ([int](Get-DownloadSecurityProtocol -Current ([Net.SecurityProtocolType]0))) 'system-default sessions must use TLS 1.2'
+Assert-Equal $tls12 ([int](Get-DownloadSecurityProtocol -Current ([Net.SecurityProtocolType]4080))) 'SSL 3.0, TLS 1.0, and TLS 1.1 must be dropped'
+Assert-Equal ($tls12 -bor 12288) ([int](Get-DownloadSecurityProtocol -Current ([Net.SecurityProtocolType]12288))) 'an enabled TLS 1.3 must be kept'
+
+$lockedDirectory = New-ManagerTemporaryDirectory
+$lockedPath = Join-Path $lockedDirectory 'locked.tmp'
+$lockedStream = [IO.File]::Open($lockedPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try {
+    Remove-ManagerTemporaryDirectory -Path $lockedDirectory -KnownFiles @($lockedPath) -WarningAction SilentlyContinue
+    Assert-Equal $true (Test-Path -LiteralPath $lockedPath) 'a locked temporary file must not turn cleanup into a failure'
+}
+finally {
+    $lockedStream.Dispose()
+    Remove-ManagerTemporaryDirectory -Path $lockedDirectory -KnownFiles @($lockedPath)
+}
+Assert-Equal $false (Test-Path -LiteralPath $lockedDirectory) 'cleanup must remove the temporary directory once it is unlocked'
+
 $originalElevationProbe = ${function:Test-IsProcessElevated}
 $originalInstallOrUpdate = ${function:Invoke-InstallOrUpdate}
 try {

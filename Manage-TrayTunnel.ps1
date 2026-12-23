@@ -192,40 +192,44 @@ function Get-PayloadReleaseRootUri {
         -ReleaseVersion ('v' + $ManifestVersion)
 }
 
-function Get-ResponseUri {
+function Test-RedirectStatusCode {
     param(
         [Parameter(Mandatory = $true)]
-        [object]$WebResponse,
-
-        [Parameter(Mandatory = $true)]
-        [uri]$FallbackUri
+        [int]$StatusCode
     )
 
-    $directResponseUriProperty = $WebResponse.PSObject.Properties['ResponseUri']
-    if ($null -ne $directResponseUriProperty -and $null -ne $directResponseUriProperty.Value) {
-        return [uri]$directResponseUriProperty.Value
+    return $StatusCode -in @(301, 302, 303, 307, 308)
+}
+
+function Resolve-RedirectUri {
+    param(
+        [Parameter(Mandatory = $true)]
+        [uri]$CurrentUri,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Location
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Location)) {
+        throw "The download server sent a redirect without an address: $CurrentUri"
     }
 
-    $baseResponseProperty = $WebResponse.PSObject.Properties['BaseResponse']
-    if ($null -eq $baseResponseProperty -or $null -eq $baseResponseProperty.Value) {
-        return $FallbackUri
-    }
+    $nextUri = [uri]::new($CurrentUri, $Location)
+    Assert-HttpsUri -Uri $nextUri
+    return $nextUri
+}
 
-    $baseResponse = $baseResponseProperty.Value
-    $responseUriProperty = $baseResponse.PSObject.Properties['ResponseUri']
-    if ($null -ne $responseUriProperty -and $null -ne $responseUriProperty.Value) {
-        return [uri]$responseUriProperty.Value
-    }
+function Get-DownloadSecurityProtocol {
+    param(
+        [Parameter(Mandatory = $true)]
+        [Net.SecurityProtocolType]$Current
+    )
 
-    $requestMessageProperty = $baseResponse.PSObject.Properties['RequestMessage']
-    if ($null -ne $requestMessageProperty -and $null -ne $requestMessageProperty.Value) {
-        $requestUriProperty = $requestMessageProperty.Value.PSObject.Properties['RequestUri']
-        if ($null -ne $requestUriProperty -and $null -ne $requestUriProperty.Value) {
-            return [uri]$requestUriProperty.Value
-        }
-    }
-
-    return $FallbackUri
+    # Always allow TLS 1.2 and keep TLS 1.3 (12288) when the session enables it.
+    # SSL 3.0, TLS 1.0, and TLS 1.1 are dropped. The number is used because older
+    # .NET Framework versions do not define the Tls13 name.
+    return [Net.SecurityProtocolType](([int]$Current -band 12288) -bor [int][Net.SecurityProtocolType]::Tls12)
 }
 
 function Copy-DownloadStreamToFile {
@@ -321,17 +325,30 @@ function Invoke-DownloadFile {
                 # HttpWebRequest uses the Windows/.NET system proxy by default.
                 # Reading the response stream directly keeps that compatibility
                 # while enforcing the byte cap before excess data reaches disk.
-                $request = [Net.HttpWebRequest][Net.WebRequest]::Create($Uri)
-                $request.Method = 'GET'
-                $request.AllowAutoRedirect = $true
-                $request.MaximumAutomaticRedirections = 8
-                $request.Timeout = $TimeoutSeconds * 1000
-                $request.ReadWriteTimeout = $TimeoutSeconds * 1000
-                $request.UserAgent = 'TrayTunnel-Manager'
+                # Redirects are followed here so that every hop, not only the last
+                # one, must use HTTPS.
+                $currentUri = $Uri
+                $redirectCount = 0
+                while ($true) {
+                    $request = [Net.HttpWebRequest][Net.WebRequest]::Create($currentUri)
+                    $request.Method = 'GET'
+                    $request.AllowAutoRedirect = $false
+                    $request.Timeout = $TimeoutSeconds * 1000
+                    $request.ReadWriteTimeout = $TimeoutSeconds * 1000
+                    $request.UserAgent = 'TrayTunnel-Manager'
 
-                $response = [Net.HttpWebResponse]$request.GetResponse()
-                $finalUri = Get-ResponseUri -WebResponse $response -FallbackUri $Uri
-                Assert-HttpsUri -Uri $finalUri
+                    $response = [Net.HttpWebResponse]$request.GetResponse()
+                    if (-not (Test-RedirectStatusCode -StatusCode ([int]$response.StatusCode))) {
+                        break
+                    }
+                    if ($redirectCount -ge 8) {
+                        throw "The download was redirected too many times: $Uri"
+                    }
+                    $redirectCount++
+                    $currentUri = Resolve-RedirectUri -CurrentUri $currentUri -Location $response.Headers['Location']
+                    $response.Dispose()
+                    $response = $null
+                }
 
                 if ($response.ContentLength -gt $MaximumBytes) {
                     throw "The download exceeded the $MaximumBytes byte limit: $Uri"
@@ -545,7 +562,13 @@ function Remove-ManagerTemporaryDirectory {
 
     foreach ($knownFile in $KnownFiles) {
         if (-not [string]::IsNullOrWhiteSpace($knownFile) -and (Test-Path -LiteralPath $knownFile -PathType Leaf)) {
-            [IO.File]::Delete($knownFile)
+            try {
+                [IO.File]::Delete($knownFile)
+            }
+            catch {
+                # Cleanup must not fail a finished install or hide the real error.
+                Write-Warning "Temporary file could not be removed: $knownFile"
+            }
         }
     }
 
@@ -610,7 +633,9 @@ function Get-VerifiedReleasePayload {
 }
 
 function Get-WindowsPowerShellPath {
-    $path = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    # Ask Windows for the system directory; the SystemRoot variable is inherited
+    # from the caller and could name another interpreter.
+    $path = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Windows PowerShell 5.1 was not found at: $path"
     }
@@ -1101,7 +1126,7 @@ function Invoke-TrayTunnelManager {
     $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
     try {
         [Net.ServicePointManager]::SecurityProtocol = `
-            [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Get-DownloadSecurityProtocol -Current $previousSecurityProtocol
 
         switch ($resolvedAction) {
             'Install' {
