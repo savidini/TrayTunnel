@@ -44,6 +44,15 @@ $script:InstallDirectory = Join-Path $script:LocalAppData $script:AppId
 $script:InstalledScriptPath = Join-Path $script:InstallDirectory 'TrayTunnel.ps1'
 $script:SettingsPath = Join-Path $script:InstallDirectory 'settings.json'
 $script:LogPath = Join-Path $script:InstallDirectory 'TrayTunnel.log'
+$script:NotifyIcon = $null
+# Icons are keyed by the default colour of a state and drawn in the user's colour.
+$script:Icons = @{}
+$script:IconColorDefaults = [ordered]@{
+    ColorDisconnected = '#7A7A7A'
+    ColorConnecting   = '#F5A623'
+    ColorConnected    = '#B1CB21'
+    ColorError        = '#E04B4F'
+}
 $script:SettingsMenuItem = $null
 $script:CompanyNetworkDetected = $false
 $script:NextCompanyNetworkCheck = [DateTime]::MinValue
@@ -474,6 +483,24 @@ function Get-ObjectPropertyValue {
     return $property.Value
 }
 
+function ConvertTo-IconColor {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('ColorDisconnected', 'ColorConnecting', 'ColorConnected', 'ColorError')]
+        [string]$Name,
+
+        [AllowNull()]
+        [object]$Value
+    )
+
+    # An unusable colour only resets that colour; it must never block the settings.
+    if ($Value -is [string] -and $Value -match '\A#[0-9A-Fa-f]{6}\z') {
+        return $Value.ToUpperInvariant()
+    }
+
+    return $script:IconColorDefaults[$Name]
+}
+
 function New-DefaultSettings {
     param(
         [AllowEmptyCollection()]
@@ -496,6 +523,10 @@ function New-DefaultSettings {
         AutoDisconnectOnCompanyNetwork = $false
         CompanyDnsSuffix  = ''
         VpnCliPath        = if ($null -eq $vpnCliPath) { '' } else { $vpnCliPath }
+        ColorDisconnected = $script:IconColorDefaults.ColorDisconnected
+        ColorConnecting   = $script:IconColorDefaults.ColorConnecting
+        ColorConnected    = $script:IconColorDefaults.ColorConnected
+        ColorError        = $script:IconColorDefaults.ColorError
         Configured        = $false
         LoadError         = ''
     }
@@ -529,6 +560,10 @@ function Read-AppSettings {
         }
         $settings.SchemaVersion = $parsedSchemaVersion
 
+        foreach ($colorName in $script:IconColorDefaults.Keys) {
+            $storedColor = Get-ObjectPropertyValue -InputObject $stored -Name $colorName -DefaultValue $null
+            $settings.$colorName = ConvertTo-IconColor -Name $colorName -Value $storedColor
+        }
         $settings.VpnAddress = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'VpnAddress' -DefaultValue '')
         $settings.Username = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'Username' -DefaultValue '')
         $settings.PasswordEncrypted = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'PasswordEncrypted' -DefaultValue '')
@@ -584,6 +619,10 @@ function Save-AppSettings {
         AutoDisconnectOnCompanyNetwork = $autoDisconnect
         CompanyDnsSuffix  = $companyDnsSuffix
         VpnCliPath        = [string]$Settings.VpnCliPath
+    }
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $color = Get-ObjectPropertyValue -InputObject $Settings -Name $colorName -DefaultValue $null
+        $document[$colorName] = ConvertTo-IconColor -Name $colorName -Value $color
     }
 
     $json = $document | ConvertTo-Json -Depth 3
@@ -2733,6 +2772,36 @@ function New-StatusIcon {
     }
 }
 
+function New-StatusIconSet {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Settings
+    )
+
+    $icons = @{}
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $color = Get-ObjectPropertyValue -InputObject $Settings -Name $colorName -DefaultValue $null
+        $icons[$script:IconColorDefaults[$colorName]] = New-StatusIcon -ColorHtml (ConvertTo-IconColor -Name $colorName -Value $color)
+    }
+
+    return $icons
+}
+
+function Update-StatusIcons {
+    if ($null -eq $script:NotifyIcon) {
+        return
+    }
+
+    $oldIcons = $script:Icons
+    $script:Icons = New-StatusIconSet -Settings $script:Settings
+    # Show the new icon before disposing the one that is still in use.
+    $presentation = Get-TrayPresentation -State $script:ApplicationState -Detail $script:StateDetail
+    $script:NotifyIcon.Icon = $script:Icons[$presentation.Color]
+    foreach ($icon in $oldIcons.Values) {
+        $icon.Dispose()
+    }
+}
+
 function Set-ApplicationState {
     param(
         [Parameter(Mandatory = $true)]
@@ -4091,9 +4160,49 @@ function Set-SettingsWindowTheme {
             if ([TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 20, [ref]$useDark, 4) -ne 0) {
                 [void][TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 19, [ref]$useDark, 4)
             }
+            # Attribute 35 (Windows 11) blends the title bar into the window. -1 is the system default.
+            $captionColor = -1
+            if ($Theme -ne 'HighContrast') {
+                $color = $Window.Resources['Window'].Color
+                $captionColor = [int]$color.R + ([int]$color.G * 256) + ([int]$color.B * 65536)
+            }
+            [void][TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 35, [ref]$captionColor, 4)
         }
         catch {
         }
+    }
+}
+
+function Get-IconColorPresets {
+    return [ordered]@{
+        Grey = '#7A7A7A'; Blue = '#3B82F6'; Purple = '#9B5DE5'; Green = '#2EA043'
+        Lime = '#B1CB21'; Amber = '#F5A623'; Red = '#E04B4F'
+    }
+}
+
+function Select-CustomColor {
+    param(
+        [Parameter(Mandatory = $true)]
+        [IntPtr]$OwnerHandle,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Color
+    )
+
+    $owner = New-Object Windows.Forms.NativeWindow
+    $dialog = New-Object Windows.Forms.ColorDialog
+    try {
+        $owner.AssignHandle($OwnerHandle)
+        $dialog.FullOpen = $true
+        $dialog.Color = [Drawing.ColorTranslator]::FromHtml($Color)
+        if ($dialog.ShowDialog($owner) -ne [Windows.Forms.DialogResult]::OK) {
+            return $null
+        }
+        return '#{0:X2}{1:X2}{2:X2}' -f $dialog.Color.R, $dialog.Color.G, $dialog.Color.B
+    }
+    finally {
+        $dialog.Dispose()
+        $owner.ReleaseHandle()
     }
 }
 
@@ -4151,6 +4260,7 @@ function New-SettingsWindow {
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+                <Setter TargetName="PART_ContentHost" Property="Margin" Value="6,0"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="Frame" Property="Opacity" Value="0.45"/>
@@ -4177,6 +4287,7 @@ function New-SettingsWindow {
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+                <Setter TargetName="PART_ContentHost" Property="Margin" Value="6,0"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="Frame" Property="Opacity" Value="0.45"/>
@@ -4286,6 +4397,52 @@ function New-SettingsWindow {
         </Setter.Value>
       </Setter>
     </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="{DynamicResource InputLine}" CornerRadius="3" Margin="2"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Swatch" TargetType="RadioButton">
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Ellipse x:Name="Ring" StrokeThickness="2" Stroke="Transparent"/>
+              <Ellipse x:Name="Fill" Margin="4" Fill="{TemplateBinding Background}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Fill" Property="Margin" Value="3"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Text}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Glyph" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
       <Setter Property="FontSize" Value="16"/>
@@ -4300,7 +4457,8 @@ function New-SettingsWindow {
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
-    <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+    <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0"
+            KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2">
       <DockPanel Margin="10,16,10,12">
         <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
         <StackPanel>
@@ -4318,6 +4476,13 @@ function New-SettingsWindow {
               <TextBlock Text="Company network"/>
             </StackPanel>
           </RadioButton>
+          <RadioButton x:Name="AppearanceNav" GroupName="Page" Style="{StaticResource Nav}"
+                       AutomationProperties.Name="Appearance">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xE790;"/>
+              <TextBlock Text="Appearance"/>
+            </StackPanel>
+          </RadioButton>
           <RadioButton x:Name="AdvancedNav" GroupName="Page" Style="{StaticResource Nav}"
                        AutomationProperties.Name="Advanced">
             <StackPanel Orientation="Horizontal">
@@ -4329,21 +4494,24 @@ function New-SettingsWindow {
       </DockPanel>
     </Border>
 
-    <DockPanel Grid.Column="1">
-      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12">
-        <StackPanel>
-          <Border x:Name="ErrorBar" Background="{DynamicResource ErrorFill}" BorderBrush="{DynamicResource ErrorText}"
-                  BorderThickness="1" CornerRadius="5" Padding="12,8" Margin="0,0,0,10" Visibility="Collapsed">
-            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorText}" TextWrapping="Wrap"/>
-          </Border>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <DockPanel Grid.Column="1" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12"
+              KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="SaveButton" Content="Save" IsDefault="True" Style="{StaticResource Primary}" Margin="0,0,8,0"/>
             <Button x:Name="CancelButton" Content="Cancel" IsCancel="True"/>
           </StackPanel>
-        </StackPanel>
+          <Border x:Name="ErrorBar" Background="{DynamicResource ErrorFill}" BorderBrush="{DynamicResource ErrorText}"
+                  BorderThickness="1" CornerRadius="5" Padding="10,6" Margin="0,0,12,0" VerticalAlignment="Center"
+                  Visibility="Collapsed">
+            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorText}" FontSize="12" TextWrapping="Wrap"/>
+          </Border>
+        </DockPanel>
       </Border>
 
-      <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"
+                    KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
         <Grid Margin="24,20,24,8">
           <StackPanel x:Name="ConnectionPage">
             <TextBlock Style="{StaticResource Heading}" Text="Connection"/>
@@ -4383,9 +4551,20 @@ function New-SettingsWindow {
               <StackPanel>
                 <TextBlock Style="{StaticResource Label}" Text="Company DNS suffix"/>
                 <TextBox x:Name="SuffixBox" AutomationProperties.Name="Company DNS suffix"/>
-                <TextBlock Style="{StaticResource Hint}" Text="Use the connection-specific DNS suffix of your company Ethernet or Wi-Fi network. The VPN stays off with a grey icon while it matches. Disable this option to connect manually."/>
+                <TextBlock Style="{StaticResource Hint}" Text="Use the connection-specific DNS suffix of your company Ethernet or Wi-Fi network. The VPN stays off and shows the disconnected icon while it matches. Disable this option to connect manually."/>
               </StackPanel>
             </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="AppearancePage" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Tray icon colours"/>
+            <TextBlock Style="{StaticResource Lead}" Text="Pick a colour for each state. Changes apply when you save."/>
+            <Border Style="{StaticResource Card}" Padding="16,6">
+              <StackPanel>
+<!-- COLOR ROWS -->
+              </StackPanel>
+            </Border>
+            <Button x:Name="ResetColors" Content="Reset to defaults" HorizontalAlignment="Left" Margin="-2,0,0,0"/>
           </StackPanel>
 
           <StackPanel x:Name="AdvancedPage" Visibility="Collapsed">
@@ -4394,10 +4573,8 @@ function New-SettingsWindow {
             <Border Style="{StaticResource Card}">
               <StackPanel>
                 <TextBlock Style="{StaticResource Label}" Text="Cisco CLI (automatic)"/>
-                <DockPanel>
-                  <Button x:Name="DetectButton" DockPanel.Dock="Right" Content="Detect again" Margin="8,0,0,0"/>
-                  <TextBox x:Name="CliBox" IsReadOnly="True" IsTabStop="False" AutomationProperties.Name="Cisco CLI path"/>
-                </DockPanel>
+                <TextBox x:Name="CliBox" IsReadOnly="True" IsTabStop="False" AutomationProperties.Name="Cisco CLI path"/>
+                <Button x:Name="DetectButton" Content="Detect again" HorizontalAlignment="Left" Margin="-2,10,0,0"/>
               </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}">
@@ -4420,7 +4597,39 @@ function New-SettingsWindow {
 </Window>
 '@
 
-    return [Windows.Markup.XamlReader]::Parse($xaml)
+    $rowTemplate = @'
+                <DockPanel Margin="0,7">
+                  <Ellipse x:Name="{NAME}Dot" Width="18" Height="18" Margin="0,0,12,0"/>
+                  <Button x:Name="{NAME}Custom" DockPanel.Dock="Right" Content="Custom..." MinWidth="0" Padding="10,0"
+                          Margin="8,0,0,0" Tag="{NAME}" AutomationProperties.Name="{LABEL}: custom colour"/>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                              KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained">
+{SWATCHES}
+                  </StackPanel>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{LABEL}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{HINT}" Margin="0"/>
+                  </StackPanel>
+                </DockPanel>
+'@
+    $labels = @{
+        ColorDisconnected = @('Disconnected', 'Or company network')
+        ColorConnecting   = @('Connecting', 'Or disconnecting')
+        ColorConnected    = @('Connected', 'The VPN is on')
+        ColorError        = @('Error', 'Failed or lost')
+    }
+    $rows = foreach ($name in $script:IconColorDefaults.Keys) {
+        $index = 0
+        $swatches = foreach ($preset in (Get-IconColorPresets).GetEnumerator()) {
+            '                    <RadioButton x:Name="{0}Preset{1}" GroupName="{0}" Tag="{0}" Background="{2}" Style="{{StaticResource Swatch}}" ToolTip="{3}" AutomationProperties.Name="{4}: {3}"/>' -f
+                $name, $index, $preset.Value, $preset.Key, $labels[$name][0]
+            $index++
+        }
+        $rowTemplate.Replace('{NAME}', $name).Replace('{LABEL}', $labels[$name][0]).Replace('{HINT}', $labels[$name][1]).Replace(
+            '{SWATCHES}', ($swatches -join "`n"))
+    }
+
+    return [Windows.Markup.XamlReader]::Parse($xaml.Replace('<!-- COLOR ROWS -->', ($rows -join "`n")))
 }
 
 function Show-SettingsDialog {
@@ -4444,7 +4653,8 @@ function Show-SettingsDialog {
 
     $controls = @{}
     foreach ($name in @(
-            'ConnectionNav', 'NetworkNav', 'AdvancedNav', 'ConnectionPage', 'NetworkPage', 'AdvancedPage',
+            'ConnectionNav', 'NetworkNav', 'AppearanceNav', 'AdvancedNav',
+            'ConnectionPage', 'NetworkPage', 'AppearancePage', 'AdvancedPage', 'ResetColors',
             'VersionText', 'IntroText', 'AddressBox', 'UsernameBox', 'PasswordBox', 'PasswordHint',
             'ClearPassword', 'AutoDisconnect', 'SuffixBox', 'CliBox', 'DetectButton', 'AcceptBanner',
             'ErrorBar', 'ErrorText', 'SaveButton', 'CancelButton')) {
@@ -4477,7 +4687,7 @@ function Show-SettingsDialog {
 
     $showPage = {
         param([string]$Page)
-        foreach ($pageName in @('Connection', 'Network', 'Advanced')) {
+        foreach ($pageName in @('Connection', 'Network', 'Appearance', 'Advanced')) {
             $controls["$($pageName)Page"].Visibility = if ($pageName -eq $Page) { 'Visible' } else { 'Collapsed' }
         }
         $controls["$($Page)Nav"].IsChecked = $true
@@ -4490,16 +4700,58 @@ function Show-SettingsDialog {
 
     $controls.ConnectionNav.Add_Checked({ & $showPage 'Connection' })
     $controls.NetworkNav.Add_Checked({ & $showPage 'Network' })
+    $controls.AppearanceNav.Add_Checked({ & $showPage 'Appearance' })
     $controls.AdvancedNav.Add_Checked({ & $showPage 'Advanced' })
 
-    $controls.AutoDisconnect.Add_Click({ $controls.SuffixBox.IsEnabled = [bool]$controls.AutoDisconnect.IsChecked })
-
-    $controls.ClearPassword.Add_Click({
-        $controls.PasswordBox.IsEnabled = -not $controls.ClearPassword.IsChecked
-        if ($controls.ClearPassword.IsChecked) {
-            $controls.PasswordBox.Clear()
+    # Colour choices stay in this draft until Save.
+    $draftColors = @{}
+    $presets = @((Get-IconColorPresets).Values)
+    $setColor = {
+        param([string]$Name, [string]$Color)
+        $draftColors[$Name] = $Color
+        $form.FindName("$($Name)Dot").Fill = (New-Object Windows.Media.BrushConverter).ConvertFromString($Color)
+        for ($index = 0; $index -lt $presets.Count; $index++) {
+            $form.FindName("$($Name)Preset$index").IsChecked = $presets[$index] -eq $Color
+        }
+    }
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $savedColor = Get-ObjectPropertyValue -InputObject $script:Settings -Name $colorName -DefaultValue $null
+        & $setColor $colorName (ConvertTo-IconColor -Name $colorName -Value $savedColor)
+        for ($index = 0; $index -lt $presets.Count; $index++) {
+            $form.FindName("$($colorName)Preset$index").Add_Checked({
+                param($sender)
+                & $setColor $sender.Tag $presets[[int]($sender.Name -replace '\A.*Preset')]
+            })
+        }
+        $form.FindName("$($colorName)Custom").Add_Click({
+            param($sender)
+            try {
+                $handle = (New-Object Windows.Interop.WindowInteropHelper($form)).Handle
+                $chosen = Select-CustomColor -OwnerHandle $handle -Color $draftColors[$sender.Tag]
+                if ($null -ne $chosen) {
+                    & $setColor $sender.Tag $chosen
+                }
+            }
+            catch {
+                & $showError $_.Exception.Message
+            }
+        })
+    }
+    $controls.ResetColors.Add_Click({
+        foreach ($colorName in $script:IconColorDefaults.Keys) {
+            & $setColor $colorName $script:IconColorDefaults[$colorName]
         }
     })
+
+    # Checked and Unchecked also cover toggles made by a screen reader; Click does not.
+    $controls.AutoDisconnect.Add_Checked({ $controls.SuffixBox.IsEnabled = $true })
+    $controls.AutoDisconnect.Add_Unchecked({ $controls.SuffixBox.IsEnabled = $false })
+
+    $controls.ClearPassword.Add_Checked({
+        $controls.PasswordBox.IsEnabled = $false
+        $controls.PasswordBox.Clear()
+    })
+    $controls.ClearPassword.Add_Unchecked({ $controls.PasswordBox.IsEnabled = $true })
 
     $controls.DetectButton.Add_Click({
         $resolvedCli = Resolve-VpnCliPath -ConfiguredPath ''
@@ -4602,12 +4854,23 @@ function Show-SettingsDialog {
                 AutoDisconnectOnCompanyNetwork = $autoDisconnect
                 CompanyDnsSuffix  = $companyDnsSuffix
                 VpnCliPath        = $resolvedCli
+                ColorDisconnected = $draftColors.ColorDisconnected
+                ColorConnecting   = $draftColors.ColorConnecting
+                ColorConnected    = $draftColors.ColorConnected
+                ColorError        = $draftColors.ColorError
                 Configured        = $isConfigured
                 LoadError         = ''
             }
 
             Save-AppSettings -Settings $updated
             $script:Settings = $updated
+            try {
+                Update-StatusIcons
+            }
+            catch {
+                # The settings are saved; the new colours appear at the next start.
+                Write-AppLog -Level WARN -Message 'The tray icon colours could not be updated.'
+            }
             $script:NextCompanyNetworkCheck = [DateTime]::MinValue
             $script:NextCompanyDisconnectAttempt = [DateTime]::MinValue
             $controls.PasswordBox.Clear()
@@ -4750,10 +5013,7 @@ function Start-TrayApplication {
     $script:FirstRunTimer = $null
     $script:ApplicationContext = New-Object Windows.Forms.ApplicationContext
 
-    $script:Icons = @{}
-    foreach ($color in @('#7A7A7A', '#F5A623', '#B1CB21', '#E04B4F')) {
-        $script:Icons[$color] = New-StatusIcon -ColorHtml $color
-    }
+    $script:Icons = New-StatusIconSet -Settings $script:Settings
 
     $contextMenu = New-Object Windows.Forms.ContextMenuStrip
     $script:StatusMenuItem = New-Object Windows.Forms.ToolStripMenuItem
