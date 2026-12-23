@@ -25,7 +25,7 @@ else {
     throw "TrayTunnel is not installed and the repository script was not found: $repositoryScript"
 }
 
-& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+& (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') `
     -NoProfile `
     -ExecutionPolicy Bypass `
     -File $scriptToRun `

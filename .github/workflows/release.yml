@@ -14,8 +14,7 @@ on:
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.repository }}
@@ -27,10 +26,12 @@ jobs:
     name: Test and publish release
     runs-on: windows-2022
     timeout-minutes: 20
+    permissions:
+      contents: write
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0

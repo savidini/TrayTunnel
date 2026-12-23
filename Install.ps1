@@ -14,5 +14,5 @@ if ($NoLaunch) {
     $arguments += '-NoLaunch'
 }
 
-& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @arguments
+& (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') @arguments
 exit $LASTEXITCODE
