@@ -61,7 +61,7 @@ foreach ($powerShellFile in (Get-ChildItem -LiteralPath $repositoryRoot -Recurse
 . $scriptPath
 Assert-Equal 'TrayTunnel' $script:ProductName 'the display product name must use the neutral application identity'
 Assert-Equal 'TrayTunnel' $script:AppId 'the per-user application ID must use the neutral identity'
-Assert-Equal '0.3.4' $script:Version 'the application version must match the release being prepared'
+Assert-Equal '0.4.0' $script:Version 'the application version must match the release being prepared'
 Assert-True ($script:InstalledScriptPath.EndsWith('\TrayTunnel\TrayTunnel.ps1')) 'the install namespace and script name must be TrayTunnel'
 Assert-True ($script:LogPath.EndsWith('\TrayTunnel\TrayTunnel.log')) 'the log namespace and file name must be TrayTunnel'
 Assert-Equal 'AnyConnectTray' $script:LegacyAppId 'the former application ID must remain available only for migration'
@@ -483,6 +483,83 @@ foreach ($color in @('#7A7A7A', '#F5A623', '#B1CB21', '#E04B4F')) {
     }
 }
 
+foreach ($state in @('InitialDisconnected', 'CompanyNetwork', 'Connecting', 'Disconnecting', 'Connected', 'DisconnectedError')) {
+    Assert-True ((Get-TrayPresentation -State $state).Color -in @($script:IconColorDefaults.Values)) "the $state state must have a customizable colour"
+}
+foreach ($defaultColor in $script:IconColorDefaults.Values) {
+    Assert-True ($defaultColor -in @((Get-IconColorPresets).Values)) "the default $defaultColor must be offered as a preset"
+}
+$originalNotifyIcon = $script:NotifyIcon
+$originalIcons = $script:Icons
+$originalIconSettings = Get-Variable -Name Settings -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+$originalIconState = Get-Variable -Name ApplicationState -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+$originalIconDetail = Get-Variable -Name StateDetail -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+try {
+    $script:ApplicationState = 'Connected'
+    $script:StateDetail = ''
+    $script:Settings = [pscustomobject]@{ ColorConnected = '#0000FF' }
+    $script:Icons = New-StatusIconSet -Settings $script:Settings
+    Assert-Equal 4 $script:Icons.Count 'every state colour must have an icon'
+    $iconPixels = @{}
+    foreach ($defaultColor in $script:IconColorDefaults.Values) {
+        $iconBitmap = $script:Icons[$defaultColor].ToBitmap()
+        $pixel = $iconBitmap.GetPixel(16, 16)
+        $iconPixels[$defaultColor] = '#{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B
+        $iconBitmap.Dispose()
+    }
+    Assert-Equal '#0000FF' $iconPixels['#B1CB21'] 'a state must keep its default colour as key and be drawn in the chosen colour'
+    Assert-Equal '#7A7A7A' $iconPixels['#7A7A7A'] 'a state without a chosen colour must be drawn in its default colour'
+
+    $script:NotifyIcon = $null
+    $unchangedIcons = $script:Icons
+    Update-StatusIcons
+    Assert-True ([object]::ReferenceEquals($unchangedIcons, $script:Icons)) 'saving without a tray icon must leave the icons alone'
+
+    $script:NotifyIcon = [pscustomobject]@{ Icon = $script:Icons['#B1CB21'] }
+    $script:Settings.ColorConnected = '#FF00FF'
+    Update-StatusIcons
+    Assert-True ([object]::ReferenceEquals($script:NotifyIcon.Icon, $script:Icons['#B1CB21'])) 'saving must show the new icon of the current state'
+    $iconBitmap = $script:NotifyIcon.Icon.ToBitmap()
+    Assert-Equal 'ffff00ff' $iconBitmap.GetPixel(16, 16).Name 'the shown icon must use the new colour'
+    $iconBitmap.Dispose()
+    Assert-Throws -Because 'the replaced icons must be disposed' -MessagePattern '*disposed*' -Operation {
+        [void]$unchangedIcons['#B1CB21'].ToBitmap()
+    }
+}
+finally {
+    foreach ($icon in $script:Icons.Values) { $icon.Dispose() }
+    $script:NotifyIcon = $originalNotifyIcon
+    $script:Icons = $originalIcons
+    $script:Settings = $originalIconSettings
+    $script:ApplicationState = $originalIconState
+    $script:StateDetail = $originalIconDetail
+}
+
+Initialize-SettingsUi
+$settingsControlNames = @(
+    'ConnectionNav', 'NetworkNav', 'AppearanceNav', 'AdvancedNav',
+    'ConnectionPage', 'NetworkPage', 'AppearancePage', 'AdvancedPage', 'ResetColors',
+    'ColorDisconnectedDot', 'ColorConnectingDot', 'ColorConnectedDot', 'ColorErrorDot',
+    'ColorDisconnectedCustom', 'ColorConnectingCustom', 'ColorConnectedCustom', 'ColorErrorCustom',
+    'ColorDisconnectedPreset0', 'ColorConnectingPreset0', 'ColorConnectedPreset0', 'ColorErrorPreset0',
+    'VersionText', 'IntroText', 'AddressBox', 'UsernameBox', 'PasswordBox', 'PasswordHint',
+    'ClearPassword', 'AutoDisconnect', 'SuffixBox', 'CliBox', 'DetectButton', 'AcceptBanner',
+    'ErrorBar', 'ErrorText', 'SaveButton', 'CancelButton'
+)
+$settingsWindow = New-SettingsWindow
+foreach ($controlName in $settingsControlNames) {
+    Assert-True ($null -ne $settingsWindow.FindName($controlName)) "the settings window must contain $controlName"
+}
+Assert-True ($settingsWindow.FindName('SaveButton').IsDefault) 'Enter must save the settings'
+Assert-True ($settingsWindow.FindName('CancelButton').IsCancel) 'Escape must cancel the settings window'
+foreach ($theme in @('Light', 'Dark', 'HighContrast')) {
+    Set-SettingsWindowTheme -Window $settingsWindow -Theme $theme
+    Assert-True ($null -ne $settingsWindow.Resources['Window']) "the $theme theme must colour the settings window"
+}
+Assert-Equal (@((Get-SettingsPalette -Theme Light).Keys | Sort-Object) -join ',') (@((Get-SettingsPalette -Theme Dark).Keys | Sort-Object) -join ',') 'light and dark must define the same colours'
+Assert-True ((Get-SettingsTheme) -in @('Light', 'Dark', 'HighContrast')) 'the Windows theme must map to a known palette'
+$settingsWindow.Close()
+
 $originalLocalAppData = $script:LocalAppData
 $testPreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('TrayTunnel.Preferences.' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -516,6 +593,9 @@ try {
     $defaultSettings = Read-AppSettings
     Assert-Equal $false $defaultSettings.AutoDisconnectOnCompanyNetwork 'automatic disconnect must be opt-in'
     Assert-Equal '' $defaultSettings.CompanyDnsSuffix 'new settings must not embed employer-specific configuration'
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        Assert-Equal $script:IconColorDefaults[$colorName] $defaultSettings.$colorName "new settings must use the default $colorName"
+    }
     $unicodeVpnAddress = 'vpn.example.com/Gr{0}ppe' -f [char]0x00FC
     $unicodeUsername = 'J{0}rg' -f [char]0x00F6
     $unicodeSettings = [pscustomobject]@{
@@ -526,6 +606,7 @@ try {
         AutoDisconnectOnCompanyNetwork = $true
         CompanyDnsSuffix  = ' Office.Example.Com. '
         VpnCliPath        = 'C:\Program Files\Cisco\vpncli.exe'
+        ColorConnected    = '#12abEF'
     }
     Save-AppSettings -Settings $unicodeSettings
     $roundTrippedSettings = Read-AppSettings
@@ -533,6 +614,9 @@ try {
     Assert-Equal $unicodeUsername $roundTrippedSettings.Username 'UTF-8 usernames must round-trip under Windows PowerShell 5.1'
     Assert-Equal $true $roundTrippedSettings.AutoDisconnectOnCompanyNetwork 'the automatic disconnect preference must survive saving and reloading'
     Assert-Equal 'office.example.com' $roundTrippedSettings.CompanyDnsSuffix 'the normalized company suffix must survive saving and reloading'
+
+    Assert-Equal '#12ABEF' $roundTrippedSettings.ColorConnected 'a chosen colour must survive saving and reloading'
+    Assert-Equal '#E04B4F' $roundTrippedSettings.ColorError 'a colour that was not chosen must keep its default'
 
     $unicodeSettings.Username = 'replaced-user'
     Save-AppSettings -Settings $unicodeSettings
@@ -550,6 +634,17 @@ try {
     }
 
     $storedDocument = [IO.File]::ReadAllText($script:SettingsPath, (New-Object Text.UTF8Encoding($false))) | ConvertFrom-Json
+    $storedDocument.ColorDisconnected = 'red'
+    $storedDocument.ColorConnecting = 123
+    $storedDocument.ColorError = "#112233`n"
+    [IO.File]::WriteAllText($script:SettingsPath, ($storedDocument | ConvertTo-Json -Depth 3), (New-Object Text.UTF8Encoding($false)))
+    $invalidColorSettings = Read-AppSettings
+    Assert-Equal '#7A7A7A' $invalidColorSettings.ColorDisconnected 'a colour name must fall back to the default'
+    Assert-Equal '#F5A623' $invalidColorSettings.ColorConnecting 'a numeric colour must fall back to the default'
+    Assert-Equal '#E04B4F' $invalidColorSettings.ColorError 'a colour with a line break must fall back to the default'
+    Assert-Equal '#12ABEF' $invalidColorSettings.ColorConnected 'an invalid colour must not reset the valid ones'
+    Assert-Equal '' $invalidColorSettings.LoadError 'an invalid colour must not fail loading the settings'
+    Assert-Equal $true $invalidColorSettings.Configured 'an invalid colour must not affect the credentials'
     $storedDocument.AcceptLoginBanner = 'false'
     $storedDocument.AutoDisconnectOnCompanyNetwork = 'true'
     $storedJson = $storedDocument | ConvertTo-Json -Depth 3
@@ -559,10 +654,14 @@ try {
     Assert-Equal $false $strictSettings.AutoDisconnectOnCompanyNetwork 'a string-valued auto-disconnect flag must not enable the feature'
     $storedDocument.PSObject.Properties.Remove('AutoDisconnectOnCompanyNetwork')
     $storedDocument.PSObject.Properties.Remove('CompanyDnsSuffix')
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $storedDocument.PSObject.Properties.Remove($colorName)
+    }
     [IO.File]::WriteAllText($script:SettingsPath, ($storedDocument | ConvertTo-Json -Depth 3), (New-Object Text.UTF8Encoding($false)))
     $olderSettings = Read-AppSettings
     Assert-Equal $false $olderSettings.AutoDisconnectOnCompanyNetwork 'existing settings must load with automatic disconnect disabled'
     Assert-Equal '' $olderSettings.CompanyDnsSuffix 'existing settings must load without requiring a suffix'
+    Assert-Equal '#B1CB21' $olderSettings.ColorConnected 'existing settings must load with the default colours'
     Assert-Equal $true $olderSettings.Configured 'adding optional settings must preserve existing credentials'
     $storedDocument.SchemaVersion = $script:SettingsSchemaVersion + 1
     $storedJson = $storedDocument | ConvertTo-Json -Depth 3

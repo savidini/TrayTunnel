@@ -50,6 +50,8 @@ The manager downloads the latest GitHub release, checks its size, SHA-256 hash a
 | 🟢 Green | Connected |
 | 🔴 Red | Connection failed or lost, or Cisco's state couldn't be read |
 
+These are the default colours. You can change them in **Settings > Appearance**.
+
 - **Left-click** to connect or disconnect. Click again while it's amber to cancel.
 - **Right-click** for status, **Settings**, **Start with Windows** and **Exit**.
 

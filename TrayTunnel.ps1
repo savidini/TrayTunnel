@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:ProductName = 'TrayTunnel'
 $script:AppId = 'TrayTunnel'
-$script:Version = '0.3.4'
+$script:Version = '0.4.0'
 $script:SettingsSchemaVersion = 1
 $script:RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $script:LocalAppData = [Environment]::GetFolderPath('LocalApplicationData')
@@ -44,6 +44,15 @@ $script:InstallDirectory = Join-Path $script:LocalAppData $script:AppId
 $script:InstalledScriptPath = Join-Path $script:InstallDirectory 'TrayTunnel.ps1'
 $script:SettingsPath = Join-Path $script:InstallDirectory 'settings.json'
 $script:LogPath = Join-Path $script:InstallDirectory 'TrayTunnel.log'
+$script:NotifyIcon = $null
+# Icons are keyed by the default colour of a state and drawn in the user's colour.
+$script:Icons = @{}
+$script:IconColorDefaults = [ordered]@{
+    ColorDisconnected = '#7A7A7A'
+    ColorConnecting   = '#F5A623'
+    ColorConnected    = '#B1CB21'
+    ColorError        = '#E04B4F'
+}
 $script:SettingsMenuItem = $null
 $script:CompanyNetworkDetected = $false
 $script:NextCompanyNetworkCheck = [DateTime]::MinValue
@@ -474,6 +483,24 @@ function Get-ObjectPropertyValue {
     return $property.Value
 }
 
+function ConvertTo-IconColor {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('ColorDisconnected', 'ColorConnecting', 'ColorConnected', 'ColorError')]
+        [string]$Name,
+
+        [AllowNull()]
+        [object]$Value
+    )
+
+    # An unusable colour only resets that colour; it must never block the settings.
+    if ($Value -is [string] -and $Value -match '\A#[0-9A-Fa-f]{6}\z') {
+        return $Value.ToUpperInvariant()
+    }
+
+    return $script:IconColorDefaults[$Name]
+}
+
 function New-DefaultSettings {
     param(
         [AllowEmptyCollection()]
@@ -496,6 +523,10 @@ function New-DefaultSettings {
         AutoDisconnectOnCompanyNetwork = $false
         CompanyDnsSuffix  = ''
         VpnCliPath        = if ($null -eq $vpnCliPath) { '' } else { $vpnCliPath }
+        ColorDisconnected = $script:IconColorDefaults.ColorDisconnected
+        ColorConnecting   = $script:IconColorDefaults.ColorConnecting
+        ColorConnected    = $script:IconColorDefaults.ColorConnected
+        ColorError        = $script:IconColorDefaults.ColorError
         Configured        = $false
         LoadError         = ''
     }
@@ -529,6 +560,10 @@ function Read-AppSettings {
         }
         $settings.SchemaVersion = $parsedSchemaVersion
 
+        foreach ($colorName in $script:IconColorDefaults.Keys) {
+            $storedColor = Get-ObjectPropertyValue -InputObject $stored -Name $colorName -DefaultValue $null
+            $settings.$colorName = ConvertTo-IconColor -Name $colorName -Value $storedColor
+        }
         $settings.VpnAddress = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'VpnAddress' -DefaultValue '')
         $settings.Username = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'Username' -DefaultValue '')
         $settings.PasswordEncrypted = [string](Get-ObjectPropertyValue -InputObject $stored -Name 'PasswordEncrypted' -DefaultValue '')
@@ -584,6 +619,10 @@ function Save-AppSettings {
         AutoDisconnectOnCompanyNetwork = $autoDisconnect
         CompanyDnsSuffix  = $companyDnsSuffix
         VpnCliPath        = [string]$Settings.VpnCliPath
+    }
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $color = Get-ObjectPropertyValue -InputObject $Settings -Name $colorName -DefaultValue $null
+        $document[$colorName] = ConvertTo-IconColor -Name $colorName -Value $color
     }
 
     $json = $document | ConvertTo-Json -Depth 3
@@ -2684,6 +2723,9 @@ namespace TrayTunnel {
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SetForegroundWindow(IntPtr handle);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
     }
 }
 '@
@@ -2727,6 +2769,36 @@ function New-StatusIcon {
         $fill.Dispose()
         $graphics.Dispose()
         $bitmap.Dispose()
+    }
+}
+
+function New-StatusIconSet {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Settings
+    )
+
+    $icons = @{}
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $color = Get-ObjectPropertyValue -InputObject $Settings -Name $colorName -DefaultValue $null
+        $icons[$script:IconColorDefaults[$colorName]] = New-StatusIcon -ColorHtml (ConvertTo-IconColor -Name $colorName -Value $color)
+    }
+
+    return $icons
+}
+
+function Update-StatusIcons {
+    if ($null -eq $script:NotifyIcon) {
+        return
+    }
+
+    $oldIcons = $script:Icons
+    $script:Icons = New-StatusIconSet -Settings $script:Settings
+    # Show the new icon before disposing the one that is still in use.
+    $presentation = Get-TrayPresentation -State $script:ApplicationState -Detail $script:StateDetail
+    $script:NotifyIcon.Icon = $script:Icons[$presentation.Color]
+    foreach ($icon in $oldIcons.Values) {
+        $icon.Dispose()
     }
 }
 
@@ -4001,6 +4073,565 @@ function Invoke-TrayAction {
         $connectInputParameters = $null
     }
 }
+function Initialize-SettingsUi {
+    # WPF is loaded on demand so the tray itself starts as quickly as before.
+    Add-Type -AssemblyName WindowsBase
+    Add-Type -AssemblyName PresentationCore
+    Add-Type -AssemblyName PresentationFramework
+    Add-Type -AssemblyName System.Xaml
+}
+
+function Get-SettingsTheme {
+    # Follow the Windows "app mode" setting. Missing values mean light.
+    if ([System.Windows.Forms.SystemInformation]::HighContrast) {
+        return 'HighContrast'
+    }
+
+    try {
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+        $value = Get-ItemProperty -LiteralPath $key -Name 'AppsUseLightTheme' -ErrorAction Stop
+        if ([int]$value.AppsUseLightTheme -eq 0) {
+            return 'Dark'
+        }
+    }
+    catch {
+    }
+
+    return 'Light'
+}
+
+function Get-SettingsPalette {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Light', 'Dark', 'HighContrast')]
+        [string]$Theme
+    )
+
+    if ($Theme -eq 'Dark') {
+        return @{
+            Window = '#202020'; Sidebar = '#1A1A1A'; Card = '#2B2B2B'; Line = '#3D3D3D'
+            Text = '#F5F5F5'; Muted = '#B4B4B4'; Accent = '#4CC2FF'; AccentText = '#00131F'
+            Input = '#333333'; InputLine = '#8A8A8A'; Hover = '#363636'; Selected = '#333333'
+            Warning = '#FCD679'; ErrorFill = '#442726'; ErrorText = '#FFB3BA'
+        }
+    }
+
+    if ($Theme -eq 'HighContrast') {
+        $window = [System.Windows.SystemColors]::WindowColor.ToString()
+        $text = [System.Windows.SystemColors]::WindowTextColor.ToString()
+        $accent = [System.Windows.SystemColors]::HighlightColor.ToString()
+        $accentText = [System.Windows.SystemColors]::HighlightTextColor.ToString()
+        return @{
+            Window = $window; Sidebar = $window; Card = $window; Line = $text
+            Text = $text; Muted = $text; Accent = $accent; AccentText = $accentText
+            Input = $window; InputLine = $text; Hover = $window; Selected = $window
+            Warning = $text; ErrorFill = $window; ErrorText = $text
+        }
+    }
+
+    return @{
+        Window = '#F5F5F5'; Sidebar = '#EBEBEB'; Card = '#FFFFFF'; Line = '#E2E2E2'
+        Text = '#1B1B1B'; Muted = '#5C5C5C'; Accent = '#0067C0'; AccentText = '#FFFFFF'
+        Input = '#FFFFFF'; InputLine = '#8A8A8A'; Hover = '#E2E2E2'; Selected = '#FFFFFF'
+        Warning = '#8A5100'; ErrorFill = '#FDE7E9'; ErrorText = '#A4262C'
+    }
+}
+
+function Set-SettingsWindowTheme {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Window,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Light', 'Dark', 'HighContrast')]
+        [string]$Theme
+    )
+
+    $converter = New-Object Windows.Media.BrushConverter
+    foreach ($entry in (Get-SettingsPalette -Theme $Theme).GetEnumerator()) {
+        $Window.Resources[$entry.Key] = $converter.ConvertFromString($entry.Value)
+    }
+
+    # Match the title bar. Attribute 20 is current Windows, 19 early Windows 10.
+    $handle = (New-Object Windows.Interop.WindowInteropHelper($Window)).Handle
+    if ($handle -ne [IntPtr]::Zero) {
+        $useDark = [int]($Theme -eq 'Dark')
+        try {
+            if ([TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 20, [ref]$useDark, 4) -ne 0) {
+                [void][TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 19, [ref]$useDark, 4)
+            }
+            # Attribute 35 (Windows 11) blends the title bar into the window. -1 is the system default.
+            $captionColor = -1
+            if ($Theme -ne 'HighContrast') {
+                $color = $Window.Resources['Window'].Color
+                $captionColor = [int]$color.R + ([int]$color.G * 256) + ([int]$color.B * 65536)
+            }
+            [void][TrayTunnel.NativeMethods]::DwmSetWindowAttribute($handle, 35, [ref]$captionColor, 4)
+        }
+        catch {
+        }
+    }
+}
+
+function Get-IconColorPresets {
+    return [ordered]@{
+        Grey = '#7A7A7A'; Blue = '#3B82F6'; Purple = '#9B5DE5'; Green = '#2EA043'
+        Lime = '#B1CB21'; Amber = '#F5A623'; Red = '#E04B4F'
+    }
+}
+
+function Select-CustomColor {
+    param(
+        [Parameter(Mandatory = $true)]
+        [IntPtr]$OwnerHandle,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Color
+    )
+
+    $owner = New-Object Windows.Forms.NativeWindow
+    $dialog = New-Object Windows.Forms.ColorDialog
+    try {
+        $owner.AssignHandle($OwnerHandle)
+        $dialog.FullOpen = $true
+        $dialog.Color = [Drawing.ColorTranslator]::FromHtml($Color)
+        if ($dialog.ShowDialog($owner) -ne [Windows.Forms.DialogResult]::OK) {
+            return $null
+        }
+        return '#{0:X2}{1:X2}{2:X2}' -f $dialog.Color.R, $dialog.Color.G, $dialog.Color.B
+    }
+    finally {
+        $dialog.Dispose()
+        $owner.ReleaseHandle()
+    }
+}
+
+function New-SettingsWindow {
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        SizeToContent="WidthAndHeight" ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Window}" Foreground="{DynamicResource Text}"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="22"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,4"/>
+    </Style>
+    <Style x:Key="Lead" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,0,0,16"/>
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style x:Key="Hint" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="16"/>
+      <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+      <Setter Property="Background" Value="{DynamicResource Input}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource InputLine}"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="5">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="7,0" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+                <Setter TargetName="PART_ContentHost" Property="Margin" Value="6,0"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Frame" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="PasswordBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+      <Setter Property="Background" Value="{DynamicResource Input}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource InputLine}"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="PasswordBox">
+            <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="5">
+              <ScrollViewer x:Name="PART_ContentHost" Margin="7,0" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+                <Setter TargetName="PART_ContentHost" Property="Margin" Value="6,0"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Frame" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource InputLine}"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="MinWidth" Value="96"/>
+      <Setter Property="Padding" Value="14,0"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Ring" BorderThickness="2" BorderBrush="Transparent" CornerRadius="7">
+              <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="Opacity" Value="0.85"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Frame" Property="Opacity" Value="0.7"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource Text}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Ring" BorderThickness="2" BorderBrush="Transparent" CornerRadius="14" Background="Transparent">
+              <Border x:Name="Track" Width="42" Height="22" CornerRadius="11" BorderThickness="1"
+                      BorderBrush="{DynamicResource InputLine}" Background="{DynamicResource Input}">
+                <Ellipse x:Name="Thumb" Width="12" Height="12" Margin="4,0" HorizontalAlignment="Left"
+                         Fill="{DynamicResource Muted}"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource AccentText}"/>
+                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource Text}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Ring" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Nav" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Height" Value="38"/>
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Frame" Background="Transparent" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent">
+              <Grid>
+                <Border x:Name="Marker" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left"
+                        Background="{DynamicResource Accent}" Visibility="Hidden"/>
+                <ContentPresenter Margin="12,0,8,0" VerticalAlignment="Center"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Hover}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Selected}"/>
+                <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Text}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb>
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="{DynamicResource InputLine}" CornerRadius="3" Margin="2"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Swatch" TargetType="RadioButton">
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Ellipse x:Name="Ring" StrokeThickness="2" Stroke="Transparent"/>
+              <Ellipse x:Name="Fill" Margin="4" Fill="{TemplateBinding Background}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Fill" Property="Margin" Value="3"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Text}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Glyph" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid Width="740" Height="500">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="200"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0"
+            KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2">
+      <DockPanel Margin="10,16,10,12">
+        <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="12,0,0,0"/>
+        <StackPanel>
+          <RadioButton x:Name="ConnectionNav" GroupName="Page" Style="{StaticResource Nav}" IsChecked="True"
+                       AutomationProperties.Name="Connection">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xE968;"/>
+              <TextBlock Text="Connection"/>
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="NetworkNav" GroupName="Page" Style="{StaticResource Nav}"
+                       AutomationProperties.Name="Company network">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xE821;"/>
+              <TextBlock Text="Company network"/>
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="AppearanceNav" GroupName="Page" Style="{StaticResource Nav}"
+                       AutomationProperties.Name="Appearance">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xE790;"/>
+              <TextBlock Text="Appearance"/>
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="AdvancedNav" GroupName="Page" Style="{StaticResource Nav}"
+                       AutomationProperties.Name="Advanced">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;"/>
+              <TextBlock Text="Advanced"/>
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <DockPanel Grid.Column="1" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12"
+              KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="SaveButton" Content="Save" IsDefault="True" Style="{StaticResource Primary}" Margin="0,0,8,0"/>
+            <Button x:Name="CancelButton" Content="Cancel" IsCancel="True"/>
+          </StackPanel>
+          <Border x:Name="ErrorBar" Background="{DynamicResource ErrorFill}" BorderBrush="{DynamicResource ErrorText}"
+                  BorderThickness="1" CornerRadius="5" Padding="10,6" Margin="0,0,12,0" VerticalAlignment="Center"
+                  Visibility="Collapsed">
+            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorText}" FontSize="12" TextWrapping="Wrap"/>
+          </Border>
+        </DockPanel>
+      </Border>
+
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"
+                    KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
+        <Grid Margin="24,20,24,8">
+          <StackPanel x:Name="ConnectionPage">
+            <TextBlock Style="{StaticResource Heading}" Text="Connection"/>
+            <TextBlock x:Name="IntroText" Style="{StaticResource Lead}"/>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Label}" Text="VPN address or profile"/>
+                <TextBox x:Name="AddressBox" AutomationProperties.Name="VPN address or profile"/>
+                <TextBlock Style="{StaticResource Label}" Text="Username" Margin="0,14,0,6"/>
+                <TextBox x:Name="UsernameBox" AutomationProperties.Name="Username"/>
+                <TextBlock Style="{StaticResource Label}" Text="Password" Margin="0,14,0,6"/>
+                <PasswordBox x:Name="PasswordBox" AutomationProperties.Name="Password"/>
+                <TextBlock x:Name="PasswordHint" Style="{StaticResource Hint}"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Padding="16,10">
+              <DockPanel>
+                <CheckBox x:Name="ClearPassword" DockPanel.Dock="Right" Style="{StaticResource Switch}"
+                          AutomationProperties.Name="Clear the saved password"/>
+                <TextBlock Text="Clear the saved password" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="NetworkPage" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Company network"/>
+            <TextBlock Style="{StaticResource Lead}" Text="Keep the VPN off while you are already inside your company network."/>
+            <Border Style="{StaticResource Card}">
+              <DockPanel>
+                <CheckBox x:Name="AutoDisconnect" DockPanel.Dock="Right" Style="{StaticResource Switch}" Margin="12,0,0,0"
+                          AutomationProperties.Name="Automatically disconnect VPN on the company network"/>
+                <TextBlock Text="Automatically disconnect VPN on the company network" TextWrapping="Wrap"
+                           VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Label}" Text="Company DNS suffix"/>
+                <TextBox x:Name="SuffixBox" AutomationProperties.Name="Company DNS suffix"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Use the connection-specific DNS suffix of your company Ethernet or Wi-Fi network. The VPN stays off and shows the disconnected icon while it matches. Disable this option to connect manually."/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel x:Name="AppearancePage" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Tray icon colours"/>
+            <TextBlock Style="{StaticResource Lead}" Text="Pick a colour for each state. Changes apply when you save."/>
+            <Border Style="{StaticResource Card}" Padding="16,6">
+              <StackPanel>
+<!-- COLOR ROWS -->
+              </StackPanel>
+            </Border>
+            <Button x:Name="ResetColors" Content="Reset to defaults" HorizontalAlignment="Left" Margin="-2,0,0,0"/>
+          </StackPanel>
+
+          <StackPanel x:Name="AdvancedPage" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Advanced"/>
+            <TextBlock Style="{StaticResource Lead}" Text="The Cisco program TrayTunnel uses, and how it answers the login."/>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Label}" Text="Cisco CLI (automatic)"/>
+                <TextBox x:Name="CliBox" IsReadOnly="True" IsTabStop="False" AutomationProperties.Name="Cisco CLI path"/>
+                <Button x:Name="DetectButton" Content="Detect again" HorizontalAlignment="Left" Margin="-2,10,0,0"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <DockPanel>
+                  <CheckBox x:Name="AcceptBanner" DockPanel.Dock="Right" Style="{StaticResource Switch}" Margin="12,0,0,0"
+                            AutomationProperties.Name="Append y after the password to accept the configured login banner"/>
+                  <TextBlock Text="Append 'y' after the password to accept the configured login banner"
+                             TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Style="{StaticResource Hint}" Foreground="{DynamicResource Warning}" Margin="0,10,0,0"
+                           Text="Only enable banner acceptance if your known VPN login asks exactly this question. The CLI cannot distinguish it from another yes/no prompt."/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </ScrollViewer>
+    </DockPanel>
+  </Grid>
+</Window>
+'@
+
+    $rowTemplate = @'
+                <DockPanel Margin="0,7">
+                  <Ellipse x:Name="{NAME}Dot" Width="18" Height="18" Margin="0,0,12,0"/>
+                  <Button x:Name="{NAME}Custom" DockPanel.Dock="Right" Content="Custom..." MinWidth="0" Padding="10,0"
+                          Margin="8,0,0,0" Tag="{NAME}" AutomationProperties.Name="{LABEL}: custom colour"/>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                              KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained">
+{SWATCHES}
+                  </StackPanel>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{LABEL}"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{HINT}" Margin="0"/>
+                  </StackPanel>
+                </DockPanel>
+'@
+    $labels = @{
+        ColorDisconnected = @('Disconnected', 'Or company network')
+        ColorConnecting   = @('Connecting', 'Or disconnecting')
+        ColorConnected    = @('Connected', 'The VPN is on')
+        ColorError        = @('Error', 'Failed or lost')
+    }
+    $rows = foreach ($name in $script:IconColorDefaults.Keys) {
+        $index = 0
+        $swatches = foreach ($preset in (Get-IconColorPresets).GetEnumerator()) {
+            '                    <RadioButton x:Name="{0}Preset{1}" GroupName="{0}" Tag="{0}" Background="{2}" Style="{{StaticResource Swatch}}" ToolTip="{3}" AutomationProperties.Name="{4}: {3}"/>' -f
+                $name, $index, $preset.Value, $preset.Key, $labels[$name][0]
+            $index++
+        }
+        $rowTemplate.Replace('{NAME}', $name).Replace('{LABEL}', $labels[$name][0]).Replace('{HINT}', $labels[$name][1]).Replace(
+            '{SWATCHES}', ($swatches -join "`n"))
+    }
+
+    return [Windows.Markup.XamlReader]::Parse($xaml.Replace('<!-- COLOR ROWS -->', ($rows -join "`n")))
+}
+
 function Show-SettingsDialog {
     param(
         [switch]$FirstRun
@@ -4008,161 +4639,137 @@ function Show-SettingsDialog {
 
     Write-AppLog -Message 'Initializing settings dialog.'
 
-    if ($null -ne $script:SettingsForm -and -not $script:SettingsForm.IsDisposed) {
-        $script:SettingsForm.Activate()
+    if ($null -ne $script:SettingsForm) {
+        [void]$script:SettingsForm.Activate()
         return
     }
 
-    $form = New-Object Windows.Forms.Form
-    $script:SettingsForm = $form
-    $form.Text = "$($script:ProductName) Settings"
-    $form.ClientSize = New-Object Drawing.Size 650, 505
-    $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::FixedDialog
-    $form.MaximizeBox = $false
-    $form.MinimizeBox = $false
-    $form.StartPosition = [Windows.Forms.FormStartPosition]::CenterScreen
+    Initialize-SettingsUi
+    $form = New-SettingsWindow
+    $form.Title = "$($script:ProductName) Settings"
     $form.ShowInTaskbar = $true
-    $form.TopMost = [bool]$FirstRun
+    $form.Topmost = [bool]$FirstRun
+    Set-SettingsWindowTheme -Window $form -Theme (Get-SettingsTheme)
 
-    $intro = New-Object Windows.Forms.Label
-    $intro.Location = New-Object Drawing.Point 18, 15
-    $intro.Size = New-Object Drawing.Size 610, 36
-    $intro.Text = if ($FirstRun) {
+    $controls = @{}
+    foreach ($name in @(
+            'ConnectionNav', 'NetworkNav', 'AppearanceNav', 'AdvancedNav',
+            'ConnectionPage', 'NetworkPage', 'AppearancePage', 'AdvancedPage', 'ResetColors',
+            'VersionText', 'IntroText', 'AddressBox', 'UsernameBox', 'PasswordBox', 'PasswordHint',
+            'ClearPassword', 'AutoDisconnect', 'SuffixBox', 'CliBox', 'DetectButton', 'AcceptBanner',
+            'ErrorBar', 'ErrorText', 'SaveButton', 'CancelButton')) {
+        $controls[$name] = $form.FindName($name)
+    }
+
+    $hasSavedPassword = -not [string]::IsNullOrWhiteSpace($script:Settings.PasswordEncrypted)
+    $controls.VersionText.Text = "$($script:ProductName) $($script:Version)"
+    $controls.IntroText.Text = if ($FirstRun) {
         'Enter the credentials used by the Cisco VPN CLI. Cisco host and username defaults were imported where available.'
     }
     else {
-        'Update the connection settings. Leave Password blank to keep the currently saved password.'
+        'Update the connection settings.'
     }
-    $form.Controls.Add($intro)
-
-    $labels = @('VPN address or profile', 'Username', 'Password', 'Cisco CLI (automatic)')
-    $topValues = @(63, 103, 143, 183)
-    for ($index = 0; $index -lt $labels.Count; $index++) {
-        $label = New-Object Windows.Forms.Label
-        $label.Location = New-Object Drawing.Point 18, $topValues[$index]
-        $label.Size = New-Object Drawing.Size 155, 23
-        $label.Text = $labels[$index]
-        $form.Controls.Add($label)
+    $controls.PasswordHint.Text = if ($hasSavedPassword) {
+        'Leave blank to keep the currently saved password.'
     }
-
-    $addressBox = New-Object Windows.Forms.TextBox
-    $addressBox.Location = New-Object Drawing.Point 178, 60
-    $addressBox.Size = New-Object Drawing.Size 450, 23
-    $addressBox.Text = $script:Settings.VpnAddress
-    $form.Controls.Add($addressBox)
-
-    $usernameBox = New-Object Windows.Forms.TextBox
-    $usernameBox.Location = New-Object Drawing.Point 178, 100
-    $usernameBox.Size = New-Object Drawing.Size 450, 23
-    $usernameBox.Text = $script:Settings.Username
-    $form.Controls.Add($usernameBox)
-
-    $passwordBox = New-Object Windows.Forms.TextBox
-    $passwordBox.Location = New-Object Drawing.Point 178, 140
-    $passwordBox.Size = New-Object Drawing.Size 450, 23
-    $passwordBox.UseSystemPasswordChar = $true
-    $form.Controls.Add($passwordBox)
-
-    $cliBox = New-Object Windows.Forms.TextBox
-    $cliBox.Location = New-Object Drawing.Point 178, 180
-    $cliBox.Size = New-Object Drawing.Size 340, 23
+    else {
+        'Stored encrypted for your Windows account.'
+    }
+    $controls.AddressBox.Text = $script:Settings.VpnAddress
+    $controls.UsernameBox.Text = $script:Settings.Username
     $detectedCliPath = Resolve-VpnCliPath -ConfiguredPath $script:Settings.VpnCliPath
-    $cliBox.Text = if ($null -eq $detectedCliPath) { '' } else { $detectedCliPath }
-    $cliBox.ReadOnly = $true
-    $cliBox.TabStop = $false
-    $form.Controls.Add($cliBox)
+    $controls.CliBox.Text = if ($null -eq $detectedCliPath) { '' } else { $detectedCliPath }
+    $controls.ClearPassword.IsEnabled = $hasSavedPassword
+    $controls.AcceptBanner.IsChecked = [bool]$script:Settings.AcceptLoginBanner
+    $controls.AutoDisconnect.IsChecked = [bool]$script:Settings.AutoDisconnectOnCompanyNetwork
+    $controls.SuffixBox.Text = $script:Settings.CompanyDnsSuffix
+    $controls.SuffixBox.IsEnabled = [bool]$controls.AutoDisconnect.IsChecked
 
-    $detectCliButton = New-Object Windows.Forms.Button
-    $detectCliButton.Location = New-Object Drawing.Point 526, 178
-    $detectCliButton.Size = New-Object Drawing.Size 102, 27
-    $detectCliButton.Text = 'Detect again'
-    $form.Controls.Add($detectCliButton)
+    $showPage = {
+        param([string]$Page)
+        foreach ($pageName in @('Connection', 'Network', 'Appearance', 'Advanced')) {
+            $controls["$($pageName)Page"].Visibility = if ($pageName -eq $Page) { 'Visible' } else { 'Collapsed' }
+        }
+        $controls["$($Page)Nav"].IsChecked = $true
+    }
+    $showError = {
+        param([string]$Message)
+        $controls.ErrorText.Text = $Message
+        $controls.ErrorBar.Visibility = 'Visible'
+    }
 
-    $clearPassword = New-Object Windows.Forms.CheckBox
-    $clearPassword.Location = New-Object Drawing.Point 178, 211
-    $clearPassword.Size = New-Object Drawing.Size 220, 24
-    $clearPassword.Text = 'Clear the saved password'
-    $clearPassword.Enabled = -not [string]::IsNullOrWhiteSpace($script:Settings.PasswordEncrypted)
-    $form.Controls.Add($clearPassword)
+    $controls.ConnectionNav.Add_Checked({ & $showPage 'Connection' })
+    $controls.NetworkNav.Add_Checked({ & $showPage 'Network' })
+    $controls.AppearanceNav.Add_Checked({ & $showPage 'Appearance' })
+    $controls.AdvancedNav.Add_Checked({ & $showPage 'Advanced' })
 
-    $acceptBanner = New-Object Windows.Forms.CheckBox
-    $acceptBanner.Location = New-Object Drawing.Point 18, 242
-    $acceptBanner.Size = New-Object Drawing.Size 610, 24
-    $acceptBanner.Text = "Append 'y' after the password to accept the configured login banner"
-    $acceptBanner.Checked = $script:Settings.AcceptLoginBanner
-    $form.Controls.Add($acceptBanner)
-
-    $warning = New-Object Windows.Forms.Label
-    $warning.Location = New-Object Drawing.Point 37, 268
-    $warning.Size = New-Object Drawing.Size 585, 45
-    $warning.ForeColor = [Drawing.Color]::DarkRed
-    $warning.Text = "Only enable banner acceptance if your known VPN login asks exactly this question. The CLI cannot distinguish it from another yes/no prompt."
-    $form.Controls.Add($warning)
-
-    $autoDisconnect = New-Object Windows.Forms.CheckBox
-    $autoDisconnect.Location = New-Object Drawing.Point 18, 318
-    $autoDisconnect.Size = New-Object Drawing.Size 610, 24
-    $autoDisconnect.Text = 'Automatically disconnect VPN on the company network'
-    $autoDisconnect.Checked = $script:Settings.AutoDisconnectOnCompanyNetwork
-    $form.Controls.Add($autoDisconnect)
-
-    $suffixLabel = New-Object Windows.Forms.Label
-    $suffixLabel.Location = New-Object Drawing.Point 18, 355
-    $suffixLabel.Size = New-Object Drawing.Size 155, 23
-    $suffixLabel.Text = 'Company DNS suffix'
-    $form.Controls.Add($suffixLabel)
-
-    $suffixBox = New-Object Windows.Forms.TextBox
-    $suffixBox.Location = New-Object Drawing.Point 178, 352
-    $suffixBox.Size = New-Object Drawing.Size 450, 23
-    $suffixBox.Text = $script:Settings.CompanyDnsSuffix
-    $suffixBox.Enabled = $autoDisconnect.Checked
-    $form.Controls.Add($suffixBox)
-    $autoDisconnect.Add_CheckedChanged({ $suffixBox.Enabled = $autoDisconnect.Checked })
-
-    $suffixHelp = New-Object Windows.Forms.Label
-    $suffixHelp.Location = New-Object Drawing.Point 37, 386
-    $suffixHelp.Size = New-Object Drawing.Size 585, 50
-    $suffixHelp.Text = 'Use the connection-specific DNS suffix of your company Ethernet or Wi-Fi network. The VPN stays off with a grey icon while it matches. Disable this option to connect manually.'
-    $form.Controls.Add($suffixHelp)
-
-    $saveButton = New-Object Windows.Forms.Button
-    $saveButton.Location = New-Object Drawing.Point 472, 454
-    $saveButton.Size = New-Object Drawing.Size 75, 30
-    $saveButton.Text = 'Save'
-    $form.AcceptButton = $saveButton
-    $form.Controls.Add($saveButton)
-
-    $cancelButton = New-Object Windows.Forms.Button
-    $cancelButton.Location = New-Object Drawing.Point 553, 454
-    $cancelButton.Size = New-Object Drawing.Size 75, 30
-    $cancelButton.Text = 'Cancel'
-    $form.CancelButton = $cancelButton
-    $form.Controls.Add($cancelButton)
-
-    $clearPassword.Add_CheckedChanged({
-        $passwordBox.Enabled = -not $clearPassword.Checked
-        if ($clearPassword.Checked) {
-            $passwordBox.Clear()
+    # Colour choices stay in this draft until Save.
+    $draftColors = @{}
+    $presets = @((Get-IconColorPresets).Values)
+    $setColor = {
+        param([string]$Name, [string]$Color)
+        $draftColors[$Name] = $Color
+        $form.FindName("$($Name)Dot").Fill = (New-Object Windows.Media.BrushConverter).ConvertFromString($Color)
+        for ($index = 0; $index -lt $presets.Count; $index++) {
+            $form.FindName("$($Name)Preset$index").IsChecked = $presets[$index] -eq $Color
+        }
+    }
+    foreach ($colorName in $script:IconColorDefaults.Keys) {
+        $savedColor = Get-ObjectPropertyValue -InputObject $script:Settings -Name $colorName -DefaultValue $null
+        & $setColor $colorName (ConvertTo-IconColor -Name $colorName -Value $savedColor)
+        for ($index = 0; $index -lt $presets.Count; $index++) {
+            $form.FindName("$($colorName)Preset$index").Add_Checked({
+                param($sender)
+                & $setColor $sender.Tag $presets[[int]($sender.Name -replace '\A.*Preset')]
+            })
+        }
+        $form.FindName("$($colorName)Custom").Add_Click({
+            param($sender)
+            try {
+                $handle = (New-Object Windows.Interop.WindowInteropHelper($form)).Handle
+                $chosen = Select-CustomColor -OwnerHandle $handle -Color $draftColors[$sender.Tag]
+                if ($null -ne $chosen) {
+                    & $setColor $sender.Tag $chosen
+                }
+            }
+            catch {
+                & $showError $_.Exception.Message
+            }
+        })
+    }
+    $controls.ResetColors.Add_Click({
+        foreach ($colorName in $script:IconColorDefaults.Keys) {
+            & $setColor $colorName $script:IconColorDefaults[$colorName]
         }
     })
 
-    $detectCliButton.Add_Click({
+    # Checked and Unchecked also cover toggles made by a screen reader; Click does not.
+    $controls.AutoDisconnect.Add_Checked({ $controls.SuffixBox.IsEnabled = $true })
+    $controls.AutoDisconnect.Add_Unchecked({ $controls.SuffixBox.IsEnabled = $false })
+
+    $controls.ClearPassword.Add_Checked({
+        $controls.PasswordBox.IsEnabled = $false
+        $controls.PasswordBox.Clear()
+    })
+    $controls.ClearPassword.Add_Unchecked({ $controls.PasswordBox.IsEnabled = $true })
+
+    $controls.DetectButton.Add_Click({
         $resolvedCli = Resolve-VpnCliPath -ConfiguredPath ''
-        $cliBox.Text = if ($null -eq $resolvedCli) { '' } else { $resolvedCli }
+        $controls.CliBox.Text = if ($null -eq $resolvedCli) { '' } else { $resolvedCli }
         if ($null -eq $resolvedCli) {
-            [Windows.Forms.MessageBox]::Show(
-                $form,
-                'Cisco vpncli.exe was not found in a supported Cisco Program Files location.',
-                $script:ProductName,
-                [Windows.Forms.MessageBoxButtons]::OK,
-                [Windows.Forms.MessageBoxIcon]::Information
-            ) | Out-Null
+            & $showError 'Cisco vpncli.exe was not found in a supported Cisco Program Files location.'
+        }
+        else {
+            $controls.ErrorBar.Visibility = 'Collapsed'
         }
     })
 
-    $saveButton.Add_Click({
+    $controls.SaveButton.Add_Click({
+        # The page and control to show if the current check fails.
+        $errorPage = ''
+        $errorControl = $null
         try {
+            $controls.ErrorBar.Visibility = 'Collapsed'
             $activeOperationName = if ($null -eq $script:ActiveOperation) {
                 ''
             }
@@ -4177,105 +4784,141 @@ function Show-SettingsDialog {
                 throw 'Wait for the current VPN operation to finish before saving settings.'
             }
 
-            $vpnAddress = $addressBox.Text.Trim()
-            $username = $usernameBox.Text.Trim()
-            $vpnCliPath = $cliBox.Text.Trim()
-            if ($autoDisconnect.Checked) {
-                $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $suffixBox.Text
+            $vpnAddress = $controls.AddressBox.Text.Trim()
+            $username = $controls.UsernameBox.Text.Trim()
+            $vpnCliPath = $controls.CliBox.Text.Trim()
+            $autoDisconnect = [bool]$controls.AutoDisconnect.IsChecked
+            $clearPassword = [bool]$controls.ClearPassword.IsChecked
+            $errorPage = 'Network'
+            $errorControl = $controls.SuffixBox
+            if ($autoDisconnect) {
+                $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $controls.SuffixBox.Text
             }
             else {
                 # The suffix box is disabled, so an invalid draft must not block saving.
                 try {
-                    $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $suffixBox.Text
+                    $companyDnsSuffix = ConvertTo-CompanyDnsSuffix -Value $controls.SuffixBox.Text
                 }
                 catch {
                     $companyDnsSuffix = [string]$script:Settings.CompanyDnsSuffix
                 }
             }
-            if ($autoDisconnect.Checked -and [string]::IsNullOrEmpty($companyDnsSuffix)) {
+            if ($autoDisconnect -and [string]::IsNullOrEmpty($companyDnsSuffix)) {
                 throw 'Enter a company DNS suffix to enable automatic disconnect.'
             }
 
+            $errorPage = 'Connection'
+            $errorControl = $controls.AddressBox
             if ([string]::IsNullOrWhiteSpace($vpnAddress)) {
                 throw 'VPN address is required.'
             }
+            Assert-SingleLineValue -Name 'VPN address' -Value $vpnAddress
+            $errorControl = $controls.UsernameBox
             if ([string]::IsNullOrWhiteSpace($username)) {
                 throw 'Username is required.'
             }
-
-            Assert-SingleLineValue -Name 'VPN address' -Value $vpnAddress
             Assert-SingleLineValue -Name 'Username' -Value $username
-            Assert-SingleLineValue -Name 'VPN CLI path' -Value $vpnCliPath
 
+            $errorPage = 'Advanced'
+            $errorControl = $controls.DetectButton
+            Assert-SingleLineValue -Name 'VPN CLI path' -Value $vpnCliPath
             $resolvedCli = Resolve-VpnCliPath -ConfiguredPath $vpnCliPath
             if ($null -eq $resolvedCli) {
                 throw 'Cisco vpncli.exe was not found in a supported Cisco Program Files location.'
             }
 
+            $errorPage = 'Connection'
+            $errorControl = $controls.PasswordBox
             $encryptedPassword = $script:Settings.PasswordEncrypted
-            if ($clearPassword.Checked) {
+            if ($clearPassword) {
                 $encryptedPassword = ''
             }
-            elseif (-not [string]::IsNullOrEmpty($passwordBox.Text)) {
-                Assert-SingleLineValue -Name 'Password' -Value $passwordBox.Text
-                $encryptedPassword = Protect-Password -Password $passwordBox.Text
+            elseif ($controls.PasswordBox.SecurePassword.Length -gt 0) {
+                Assert-SingleLineValue -Name 'Password' -Value $controls.PasswordBox.Password
+                $encryptedPassword = Protect-Password -Password $controls.PasswordBox.Password
             }
 
-            if ([string]::IsNullOrWhiteSpace($encryptedPassword) -and -not $clearPassword.Checked) {
+            if ([string]::IsNullOrWhiteSpace($encryptedPassword) -and -not $clearPassword) {
                 throw 'Password is required.'
             }
             $isConfigured = -not [string]::IsNullOrWhiteSpace($encryptedPassword)
+            $errorPage = ''
+            $errorControl = $null
 
             $updated = [pscustomobject][ordered]@{
                 SchemaVersion      = $script:SettingsSchemaVersion
                 VpnAddress        = $vpnAddress
                 Username          = $username
                 PasswordEncrypted = $encryptedPassword
-                AcceptLoginBanner = $acceptBanner.Checked
-                AutoDisconnectOnCompanyNetwork = $autoDisconnect.Checked
+                AcceptLoginBanner = [bool]$controls.AcceptBanner.IsChecked
+                AutoDisconnectOnCompanyNetwork = $autoDisconnect
                 CompanyDnsSuffix  = $companyDnsSuffix
                 VpnCliPath        = $resolvedCli
+                ColorDisconnected = $draftColors.ColorDisconnected
+                ColorConnecting   = $draftColors.ColorConnecting
+                ColorConnected    = $draftColors.ColorConnected
+                ColorError        = $draftColors.ColorError
                 Configured        = $isConfigured
                 LoadError         = ''
             }
 
             Save-AppSettings -Settings $updated
             $script:Settings = $updated
+            try {
+                Update-StatusIcons
+            }
+            catch {
+                # The settings are saved; the new colours appear at the next start.
+                Write-AppLog -Level WARN -Message 'The tray icon colours could not be updated.'
+            }
             $script:NextCompanyNetworkCheck = [DateTime]::MinValue
             $script:NextCompanyDisconnectAttempt = [DateTime]::MinValue
-            $passwordBox.Clear()
-            $form.DialogResult = [Windows.Forms.DialogResult]::OK
+            $controls.PasswordBox.Clear()
             $form.Close()
             # Refresh network policy and Cisco state on the next timer tick.
             $script:NextStatusPoll = [DateTime]::UtcNow
             Write-AppLog -Message 'Settings were saved.'
         }
         catch {
-            [Windows.Forms.MessageBox]::Show(
-                $form,
-                $_.Exception.Message,
-                $script:ProductName,
-                [Windows.Forms.MessageBoxButtons]::OK,
-                [Windows.Forms.MessageBoxIcon]::Warning
-            ) | Out-Null
+            if ($errorPage) {
+                & $showPage $errorPage
+                [void]$errorControl.Focus()
+            }
+            & $showError $_.Exception.Message
         }
     })
 
-    $form.Add_FormClosed({
-        $passwordBox.Clear()
+    $form.Add_Closed({
+        $controls.PasswordBox.Clear()
         $script:SettingsForm = $null
-        $form.Dispose()
     })
 
-    $form.Add_Shown({
+    # Pick up a light/dark change made while the window is open.
+    $form.Add_Activated({
+        Set-SettingsWindowTheme -Window $form -Theme (Get-SettingsTheme)
+    })
+
+    $form.Add_SourceInitialized({
+        Set-SettingsWindowTheme -Window $form -Theme (Get-SettingsTheme)
+    })
+
+    $form.Add_ContentRendered({
         Write-AppLog -Message 'Settings dialog shown.'
-        [TrayTunnel.NativeMethods]::ShowWindow($form.Handle, 5) | Out-Null
-        [TrayTunnel.NativeMethods]::SetForegroundWindow($form.Handle) | Out-Null
-        $form.Activate()
+        $handle = (New-Object Windows.Interop.WindowInteropHelper($form)).Handle
+        [TrayTunnel.NativeMethods]::ShowWindow($handle, 5) | Out-Null
+        [TrayTunnel.NativeMethods]::SetForegroundWindow($handle) | Out-Null
+        [void]$form.Activate()
+        [void]$controls.AddressBox.Focus()
     })
 
-    Write-AppLog -Message 'Entering settings dialog.'
-    $form.ShowDialog() | Out-Null
+    $script:SettingsForm = $form
+    try {
+        Write-AppLog -Message 'Entering settings dialog.'
+        [void]$form.ShowDialog()
+    }
+    finally {
+        $script:SettingsForm = $null
+    }
 }
 
 function Enable-StartupFromTray {
@@ -4299,7 +4942,7 @@ function Stop-TrayApplication {
             $script:FirstRunTimer = $null
         }
 
-        if ($null -ne $script:SettingsForm -and -not $script:SettingsForm.IsDisposed) {
+        if ($null -ne $script:SettingsForm) {
             # An exit request during an upgrade must not leave an old dialog open
             # after the instance locks are released.
             try {
@@ -4370,10 +5013,7 @@ function Start-TrayApplication {
     $script:FirstRunTimer = $null
     $script:ApplicationContext = New-Object Windows.Forms.ApplicationContext
 
-    $script:Icons = @{}
-    foreach ($color in @('#7A7A7A', '#F5A623', '#B1CB21', '#E04B4F')) {
-        $script:Icons[$color] = New-StatusIcon -ColorHtml $color
-    }
+    $script:Icons = New-StatusIconSet -Settings $script:Settings
 
     $contextMenu = New-Object Windows.Forms.ContextMenuStrip
     $script:StatusMenuItem = New-Object Windows.Forms.ToolStripMenuItem
